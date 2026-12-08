@@ -109,10 +109,12 @@
 //     secret. The agent then traps, records and bans on its own, with no
 //     platform connection at all. "activate" links it.
 //
-// In either state "start" refuses to run until the operator has whitelisted
-// at least one address the server is managed from (admin_whitelist.go), so
-// a test from their own computer cannot lock them out. Observe mode, which
-// never changes the firewall, is exempt.
+// A standalone server refuses to start until the operator has whitelisted
+// at least one address it is managed from (admin_whitelist.go), so a test
+// from their own computer cannot lock them out. Observe mode, which never
+// changes the firewall, is exempt. A linked server needs no whitelist to
+// start: the dashboard can always unban, and reaches the agent through
+// TarPit.pro addresses that are never banned.
 //
 // Commands that only read or edit local state (ports, config, whitelist,
 // bans, attacks show, attacks list --local, cve list, cve status) work in

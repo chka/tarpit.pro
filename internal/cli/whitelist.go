@@ -22,9 +22,10 @@ Connections from them are not recorded as attacks.
 Entries added here apply to this server only. Whitelist entries from the
 dashboard apply to every server and are listed alongside.
 
-The agent will not start until at least one address you manage this server
+A standalone server will not start until at least one address you manage it
 from is whitelisted (observe mode excepted), so a test from your own
-computer can never lock you out.
+computer can never lock you out. A linked server can always be unbanned
+from the dashboard.
 
 Examples:
   tarpit-pro whitelist add 203.0.113.7,198.51.100.0/24 --reason "Home and office"

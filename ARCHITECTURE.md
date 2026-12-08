@@ -124,10 +124,12 @@ address.
 banned; backends only add and remove rules. Protection rules are therefore identical on
 every operating system.
 
-**The agent can never lock out its operator.** It refuses to start until at least one
-address the server is managed from is whitelisted, because a ban blocks every port and an
-operator testing the decoys from their own computer is indistinguishable from an
-attacker. Observe mode, which never touches the firewall, is exempt.
+**The agent can never lock out its operator.** A standalone server refuses to start until
+at least one address it is managed from is whitelisted, because a ban blocks every port
+and an operator testing the decoys from their own computer is indistinguishable from an
+attacker. Observe mode, which never touches the firewall, is exempt. A linked server can
+always be unbanned from the dashboard, which reaches it through TarPit.pro addresses the
+agent never bans.
 
 **The agent can never lock out its own platform.** TarPit.pro's infrastructure addresses
 are installed in the ban manager before the first ban can happen, and loopback is always

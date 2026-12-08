@@ -77,8 +77,8 @@ it, is described in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Quick start
 
-The agent will not start until you have whitelisted the computers you manage the server
-from (home, office, VPN). It bans every address that touches a decoy port, and a banned
+A standalone server will not start until you have whitelisted the computers you manage
+it from (home, office, VPN). It bans every address that touches a decoy port, and a banned
 address cannot reach SSH or Remote Desktop either, so one test from your own computer
 would otherwise lock you out. Pass them to `init` with `--whitelist` (comma separated) or
 add them any time with `tarpit-pro whitelist add`.
@@ -93,16 +93,16 @@ sudo tarpit-pro init --local --whitelist 203.0.113.7,198.51.100.0/24
 ```
 
 Or install the official signed release, built from this core plus the commercial
-components:
+components. This edition follows its version numbers, and an upgrade replaces either with
+the latest official release:
 
 ```
 curl -fsSL https://get.tarpit.pro | sudo sh -s -- --local --whitelist 203.0.113.7
 curl -fsSL https://get.tarpit.pro | sudo sh -s -- --code XXXX-XXXX-XXXX     # linked
 ```
 
-The official release requires the whitelist only on standalone servers. A linked one can
-always be unbanned from the dashboard, which reaches it through TarPit.pro addresses the
-agent never bans. This edition requires it in both modes.
+A linked server does not need the whitelist to start: it can always be unbanned from the
+dashboard, which reaches it through TarPit.pro addresses the agent never bans.
 
 The [manual](MANUAL.md) covers every command and setting. Building for other platforms and
 verifying a release are in [BUILDING.md](BUILDING.md).

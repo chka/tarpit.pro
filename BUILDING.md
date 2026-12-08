@@ -87,8 +87,8 @@ curl -fsSL https://get.tarpit.pro | sudo sh -s -- --code XXXX-XXXX-XXXX         
 
 `--whitelist` takes a comma separated list and is applied before anything else. A
 standalone install without it is set up but not started, and the script prints the
-command to add your addresses. The official release requires the whitelist only on
-standalone servers; this edition requires it on linked servers too.
+command to add your addresses. A linked server does not need a whitelist to
+start; it can always be unbanned from the dashboard.
 
 Windows, from an elevated PowerShell (the first statement enables TLS 1.2, which Windows
 PowerShell 5.1 and older do not use by default):

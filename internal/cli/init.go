@@ -38,10 +38,11 @@ dashboard, reports and AI ban decisions. A standalone server can be linked
 later with 'tarpit-pro activate <code>'.
 
 --whitelist takes the addresses you manage this server from (home, office,
-VPN), comma separated. They are never banned. The agent will not start
-until at least one is whitelisted, because a single connection from your
-own computer to a decoy port would otherwise lock you out of the server.
-Addresses can also be added at any time with 'tarpit-pro whitelist add'.`,
+VPN), comma separated. They are never banned. A standalone server will not
+start until at least one is whitelisted, because a single connection from
+your own computer to a decoy port would otherwise lock you out of it. A
+linked server can always be unbanned from the dashboard. Addresses can also
+be added at any time with 'tarpit-pro whitelist add'.`,
 	RunE: runInit,
 }
 
@@ -72,7 +73,7 @@ func runInit(cmd *cobra.Command, args []string) error {
 			printSuccess("Whitelisted %s", strings.Join(added, ", "))
 		}
 	}
-	if !noAutoStart {
+	if initLocal && !noAutoStart {
 		if err := requireAdminWhitelist(config.LoadOrDefault().Observe); err != nil {
 			return err
 		}

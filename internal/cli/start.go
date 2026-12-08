@@ -24,7 +24,7 @@ import (
 // source rather than being injected at link time so that every build of a
 // given commit, signed or not, reports the same version. It is raised with
 // every change to the agent.
-var Version = "1.106"
+var Version = "1.107"
 
 var startCmd = &cobra.Command{
 	Use:   "start",
@@ -137,8 +137,13 @@ func startAgent(parent context.Context, cmd *cobra.Command, underSCM bool) error
 			return fmt.Errorf("failed to save observe setting: %w", err)
 		}
 	}
-	if err := requireAdminWhitelist(cfg.Observe); err != nil {
-		return err
+	// Only a standalone server needs a management whitelist before it may
+	// start. A linked one can always be unbanned from the dashboard, which
+	// reaches it through TarPit.pro servers the agent never bans.
+	if cfg.Cloud.Disabled {
+		if err := requireAdminWhitelist(cfg.Observe); err != nil {
+			return err
+		}
 	}
 	if cmd.Flags().Changed("honeycollector") {
 		cfg.HoneyCollector = startCollector

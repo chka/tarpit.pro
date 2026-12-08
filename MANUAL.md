@@ -26,8 +26,9 @@ behind it are in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 > **Whitelist your own addresses first.** The agent bans every address that connects to a
 > decoy port, yours included. A ban drops all traffic from that address: SSH and Remote
-> Desktop as well. The agent therefore refuses to start until at least one non-loopback
-> address is on this server's local whitelist. Add the addresses you manage the server
+> Desktop as well. A standalone server therefore refuses to start until at least one
+> non-loopback address is on its local whitelist (a linked server can always be unbanned
+> from the dashboard, but whitelist yourself there too). Add the addresses you manage the server
 > from (home, office, VPN, monitoring) before anything else:
 >
 > ```
@@ -158,10 +159,9 @@ curl -fsSL https://get.tarpit.pro | sudo sh -s -- --code XXXX-XXXX-XXXX         
 without it is set up but not started; add your addresses with
 `sudo tarpit-pro whitelist add <ip>[,<ip>...]` and start the service.
 
-The official release is built from this core plus the commercial components. It requires
-the management whitelist only on standalone servers: a linked server can always be
-unbanned from the dashboard, which reaches it through TarPit.pro addresses the agent never
-bans. This edition requires it in both modes.
+The official release is built from this core plus the commercial components. This
+edition follows its version numbers, and an upgrade replaces either with the latest
+official release.
 
 Windows, from an elevated PowerShell (the first statement enables TLS 1.2, which Windows
 PowerShell 5.1 and older do not use by default):
@@ -255,8 +255,9 @@ sudo tarpit-pro init --local --no-start
 Behaviour:
 
 - `--local` and `--code` cannot be combined; one of them is required.
-- Unless `--no-start` is given, `init` fails with `no management address is whitelisted`
-  when the local whitelist holds no non-loopback address and observe mode is off.
+- With `--local` and without `--no-start`, `init` fails with `no management address is
+  whitelisted` when the local whitelist holds no non-loopback address and observe mode is
+  off.
 - `--local` on a server that is already linked fails and tells you to run `deactivate`.
   It keeps the rest of an existing `config.yaml` and sets `cloud.disabled: true` and
   `license.tier: local`.
@@ -478,8 +479,9 @@ sudo tarpit-pro whitelist rm 198.51.100.0/24
 - The change is picked up by the running agent immediately on Linux and macOS (the CLI
   sends SIGHUP) and within 10 seconds on Windows. Adding an address that is currently
   banned lifts the ban.
-- Removing the last non-loopback entry is allowed, but the next start (including a
-  service restart or a reboot) then fails with `no management address is whitelisted`.
+- Removing the last non-loopback entry is allowed, but on a standalone server the next
+  start (including a service restart or a reboot) then fails with `no management address
+  is whitelisted`.
 
 ### 4.6 Bans
 
@@ -890,8 +892,9 @@ start. Only the local whitelist counts for the start requirement.
 
 ### 7.7 Start requirement
 
-`start` (and so the service) and `init` without `--no-start` refuse to run unless
-`whitelist.json` holds at least one entry that is not loopback, printing:
+On a standalone server, `start` (and so the service) and `init --local` without
+`--no-start` refuse to run unless `whitelist.json` holds at least one entry that is not
+loopback, printing:
 
 ```
 Error: no management address is whitelisted
@@ -1187,7 +1190,7 @@ sends is described in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ### 12.1 `Error: no management address is whitelisted`
 
-The local whitelist holds no non-loopback entry. Add the addresses you manage the server
+The server is standalone and its local whitelist holds no non-loopback entry. Add the addresses you manage the server
 from and start again:
 
 ```
