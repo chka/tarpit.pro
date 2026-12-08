@@ -81,12 +81,14 @@ official signed release, check its SHA-256 and signature and install it as a ser
 Linux and macOS:
 
 ```
-curl -fsSL https://get.tarpit.pro | sudo sh -s -- --code XXXX-XXXX-XXXX
+curl -fsSL https://get.tarpit.pro | sudo sh -s -- --local --whitelist 203.0.113.7   # standalone
+curl -fsSL https://get.tarpit.pro | sudo sh -s -- --code XXXX-XXXX-XXXX              # linked
 ```
 
-The official release is for servers linked to a TarPit.pro account. Standalone mode
-(`init --local`) and the start-up whitelist check are features of this edition, so build
-from source for a standalone server.
+`--whitelist` takes a comma separated list and is applied before anything else. A
+standalone install without it is set up but not started, and the script prints the
+command to add your addresses. The official release requires the whitelist only on
+standalone servers; this edition requires it on linked servers too.
 
 Windows, from an elevated PowerShell (the first statement enables TLS 1.2, which Windows
 PowerShell 5.1 and older do not use by default):

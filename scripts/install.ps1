@@ -140,6 +140,8 @@
     } else {
         Write-Host "Next steps (in this Administrator PowerShell):" -ForegroundColor Yellow
         Write-Host "  1. .\tarpit-pro.exe init --code YOUR-CODE-HERE"
+        Write-Host "     or, standalone with no account (your management IPs, comma separated):"
+        Write-Host "     .\tarpit-pro.exe init --local --whitelist 203.0.113.7"
         Write-Host "  2. .\tarpit-pro.exe install"
         Write-Host ""
         Write-Host "install registers the TarPit.pro Windows service: it starts at boot and restarts on failure." -ForegroundColor Gray

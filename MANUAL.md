@@ -147,17 +147,21 @@ The installers in `scripts/` are the ones served by get.tarpit.pro. They downloa
 official signed release, verify it and install the service. They do not install a source
 build.
 
-The official release is for servers linked to a TarPit.pro account. It is built from this
-core plus the commercial components, and standalone mode (`init --local`) and the start-up
-whitelist check are features of this edition only. For a standalone server, build from
-source as in [3.1](#31-from-source-linux-and-macos). On Linux and macOS:
+Linux and macOS:
 
 ```
-curl -fsSL https://get.tarpit.pro | sudo sh -s -- --code ABCD-1234-EFGH
+curl -fsSL https://get.tarpit.pro | sudo sh -s -- --local --whitelist 203.0.113.7   # standalone
+curl -fsSL https://get.tarpit.pro | sudo sh -s -- --code XXXX-XXXX-XXXX              # linked
 ```
 
-Whitelist your management addresses on the dashboard or with
-`sudo tarpit-pro whitelist add <ip>` straight after installing.
+`--whitelist` takes a comma separated list and is applied first. A standalone install
+without it is set up but not started; add your addresses with
+`sudo tarpit-pro whitelist add <ip>[,<ip>...]` and start the service.
+
+The official release is built from this core plus the commercial components. It requires
+the management whitelist only on standalone servers: a linked server can always be
+unbanned from the dashboard, which reaches it through TarPit.pro addresses the agent never
+bans. This edition requires it in both modes.
 
 Windows, from an elevated PowerShell (the first statement enables TLS 1.2, which Windows
 PowerShell 5.1 and older do not use by default):

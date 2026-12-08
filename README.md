@@ -92,13 +92,17 @@ make build && sudo make install
 sudo tarpit-pro init --local --whitelist 203.0.113.7,198.51.100.0/24
 ```
 
-With a TarPit.pro account you can install the official signed release instead. It is
-built from this core plus the commercial components and is set up with a registration
-code; standalone mode and the start-up whitelist check are features of this edition:
+Or install the official signed release, built from this core plus the commercial
+components:
 
 ```
-curl -fsSL https://get.tarpit.pro | sudo sh -s -- --code XXXX-XXXX-XXXX
+curl -fsSL https://get.tarpit.pro | sudo sh -s -- --local --whitelist 203.0.113.7
+curl -fsSL https://get.tarpit.pro | sudo sh -s -- --code XXXX-XXXX-XXXX     # linked
 ```
+
+The official release requires the whitelist only on standalone servers. A linked one can
+always be unbanned from the dashboard, which reaches it through TarPit.pro addresses the
+agent never bans. This edition requires it in both modes.
 
 The [manual](MANUAL.md) covers every command and setting. Building for other platforms and
 verifying a release are in [BUILDING.md](BUILDING.md).

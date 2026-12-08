@@ -96,10 +96,20 @@ RELEASE_PUBKEY_B64="__TARPIT_RELEASE_PUBKEY__"
 
 # Parse arguments
 REGISTRATION_CODE=""
+LOCAL_MODE=""
+WHITELIST=""
 while [ $# -gt 0 ]; do
     case $1 in
         --code|-c)
             REGISTRATION_CODE="$2"
+            shift 2
+            ;;
+        --local)
+            LOCAL_MODE="1"
+            shift
+            ;;
+        --whitelist|-w)
+            WHITELIST="$2"
             shift 2
             ;;
         --init|--token)
@@ -118,6 +128,9 @@ while [ $# -gt 0 ]; do
             echo ""
             echo "Options:"
             echo "  --code <code>     Registration code to automatically register this server"
+            echo "  --local           Run standalone, without a TarPit.pro account"
+            echo "  --whitelist <ips> Addresses you manage this server from, comma separated;"
+            echo "                    never banned. Required to start a standalone server"
             echo "  --version <ver>   Install specific version (default: latest)"
             echo "  --help            Show this help message"
             echo ""
@@ -127,6 +140,9 @@ while [ $# -gt 0 ]; do
             echo ""
             echo "  # Install and register with code"
             echo "  curl -fsSL https://get.tarpit.pro | sudo sh -s -- --code \"XXXX-XXXX-XXXX\""
+            echo ""
+            echo "  # Install standalone, no account"
+            echo "  curl -fsSL https://get.tarpit.pro | sudo sh -s -- --local --whitelist \"203.0.113.7,198.51.100.0/24\""
             exit 0
             ;;
         *)
@@ -416,14 +432,10 @@ create_config() {
 # TarPit.pro Configuration
 # Documentation: https://tarpit.pro/docs
 
-# Ports to monitor (honeypot services)
+# Ports to monitor: a profile (minimal, standard or full), plus custom
+# additions and exclusions. See: tarpit-pro ports list
 ports:
-  - 21    # FTP
-  - 22    # SSH
-  - 23    # Telnet
-  - 3306  # MySQL
-  - 5432  # PostgreSQL
-  - 6379  # Redis
+  profile: standard
 
 # Tarpit settings
 tarpit:
@@ -591,6 +603,31 @@ detect_internal_ip() {
 }
 
 # Register server with code
+# Addresses passed with --whitelist go in before init, so that a standalone
+# server can start and a test from the operator's own computer never bans it.
+apply_whitelist() {
+    if [ -z "$WHITELIST" ]; then
+        return
+    fi
+    if ! "${INSTALL_DIR}/${BINARY_NAME}" whitelist add "$WHITELIST" --reason "added by installer"; then
+        log_error "Could not whitelist: $WHITELIST"
+        exit 1
+    fi
+}
+
+# A standalone server refuses to start without a management whitelist; the
+# agent checks that itself, so ask it instead of guessing from files.
+setup_local() {
+    log_info "Setting up TarPit.pro standalone (no account)..."
+    if "${INSTALL_DIR}/${BINARY_NAME}" init --local --no-start; then
+        log_success "Standalone setup done"
+        SERVER_ID="local"
+    else
+        log_error "Standalone setup failed"
+        return 1
+    fi
+}
+
 register_server() {
     if [ -z "$REGISTRATION_CODE" ]; then
         return
@@ -675,9 +712,19 @@ print_success() {
     printf "  ${BLUE}tarpit-pro attacks list${NC} - View recent attacks\n"
     echo ""
 
-    if [ -z "$REGISTRATION_CODE" ]; then
-        printf "${YELLOW}Note: This server is not connected to TarPit.pro cloud.${NC}\n"
-        printf "To enable cloud features, run: ${BLUE}tarpit-pro init --code <your-code>${NC}\n"
+    if [ -n "$NEEDS_WHITELIST" ]; then
+        printf "${YELLOW}Not started yet: whitelist the computers you manage this server from first.${NC}\n"
+        echo "TarPit.pro bans any address that touches a decoy port, yours included."
+        printf "  ${BLUE}sudo tarpit-pro whitelist add <your IPs, comma separated>${NC}\n"
+        printf "  ${BLUE}sudo tarpit-pro service start${NC}\n"
+        echo ""
+    elif [ "$SERVER_ID" = "local" ]; then
+        printf "Mode:          ${GREEN}standalone${NC} (link it later with: tarpit-pro activate <code>)\n"
+        echo ""
+    elif [ -z "$REGISTRATION_CODE" ]; then
+        printf "${YELLOW}Installed but not set up yet. Choose one:${NC}\n"
+        printf "  ${BLUE}sudo tarpit-pro init --code <your-code>${NC}                 linked to your TarPit.pro account\n"
+        printf "  ${BLUE}sudo tarpit-pro init --local --whitelist <your IPs>${NC}     standalone, no account\n"
         echo ""
     fi
 
@@ -711,16 +758,29 @@ main() {
         install_service_darwin
     fi
 
-    # Register server if code provided
-    if [ -n "$REGISTRATION_CODE" ]; then
-        register_server
+    if [ -n "$LOCAL_MODE" ] && [ -n "$REGISTRATION_CODE" ]; then
+        log_error "Use either --local or --code, not both"
+        exit 1
     fi
 
-    # Start service if registration was successful or no code needed. After a
-    # failed registration the agent is not started: it would refuse to run
-    # without credentials, and the service manager would restart it in a loop.
-    if [ -z "$REGISTRATION_CODE" ] || [ -n "$SERVER_ID" ]; then
+    apply_whitelist
+
+    if [ -n "$REGISTRATION_CODE" ]; then
+        register_server
+    elif [ -n "$LOCAL_MODE" ]; then
+        setup_local
+    fi
+
+    # The service starts only once the server is set up. After a failed
+    # registration, or on a standalone server with no management whitelist,
+    # the agent would refuse to run and the service manager would restart it
+    # in a loop.
+    if [ "$SERVER_ID" = "registered" ]; then
         start_service
+    elif [ "$SERVER_ID" = "local" ] && [ -n "$WHITELIST" ]; then
+        start_service
+    elif [ "$SERVER_ID" = "local" ]; then
+        NEEDS_WHITELIST="1"
     fi
 
     print_success
