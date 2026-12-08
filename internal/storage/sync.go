@@ -74,8 +74,29 @@ func NewSyncManager(cfg SyncConfig, cloudClient *cloud.Client, streamClient *clo
 	}, nil
 }
 
+// Local history limits for a standalone agent. With no platform, the local
+// database is the only record, so it is kept as long as a Pro account keeps
+// attacks on the platform, within the same row limit.
+const (
+	standaloneRetention = 90 * 24 * time.Hour
+	standaloneMaxRows   = 100000
+)
+
+// standalone is true when the agent has no platform to deliver to.
+func (m *SyncManager) standalone() bool {
+	return m.cloudClient == nil && m.streamClient == nil
+}
+
 // Start launches the sync and cleanup loops, which stop when ctx is done.
 func (m *SyncManager) Start(ctx context.Context) {
+	if !m.standalone() {
+		if n, err := m.store.RetireStaleUnsynced(24 * time.Hour); err != nil {
+			log.Printf("Retiring old unsynced attacks: %v", err)
+		} else if n > 0 {
+			log.Printf("Kept %d attacks older than 24h as local history only", n)
+		}
+	}
+
 	// Start sync loop
 	go m.syncLoop(ctx)
 
@@ -253,6 +274,10 @@ func (m *SyncManager) cleanupLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			if m.standalone() {
+				m.cleanupStandalone()
+				continue
+			}
 			if deleted, err := m.store.CleanupOld(); err != nil {
 				log.Printf("Cleanup error: %v", err)
 			} else if deleted > 0 {
@@ -277,6 +302,22 @@ func (m *SyncManager) cleanupLoop(ctx context.Context) {
 				log.Printf("Dropped %d oldest unsynced attacks (cap exceeded)", deleted)
 			}
 		}
+	}
+}
+
+// cleanupStandalone applies the local history limits. The linked rules
+// above would delete a standalone agent's history after a day, because none
+// of it is ever acknowledged.
+func (m *SyncManager) cleanupStandalone() {
+	if deleted, err := m.store.CleanupOlderThan(standaloneRetention); err != nil {
+		log.Printf("Cleanup error: %v", err)
+	} else if deleted > 0 {
+		log.Printf("Cleaned up %d attacks older than %d days", deleted, int(standaloneRetention.Hours()/24))
+	}
+	if deleted, err := m.store.EnforceTotalCap(standaloneMaxRows); err != nil {
+		log.Printf("Attack cap enforcement error: %v", err)
+	} else if deleted > 0 {
+		log.Printf("Dropped %d oldest attacks (local cap of %d)", deleted, standaloneMaxRows)
 	}
 }
 

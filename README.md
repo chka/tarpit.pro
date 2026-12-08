@@ -50,42 +50,58 @@ proprietary:
 Detection and banning do not depend on any of these. A connection to a decoy port is
 recorded and banned in this edition exactly as in the commercial one.
 
-## Account requirement
+## Standalone or linked
 
-The agent registers with the TarPit.pro platform the first time it is set up, using a
-registration code from your dashboard:
+The agent runs in one of two ways.
+
+**Standalone, no account.** It traps, records and bans attackers on the server it runs
+on. Attack history, captured credentials, commands and payloads stay in local storage and
+are never sent anywhere.
 
 ```
-sudo tarpit-pro init --code XXXX-XXXX-XXXX
+sudo tarpit-pro init --local --whitelist 203.0.113.7
 ```
 
-After registration the agent can be unlinked with `tarpit-pro deactivate`. It then keeps
-trapping and banning on that server with no connection to the platform, and can be linked
-again with `tarpit-pro activate <code>`.
+**Linked to a TarPit.pro account.** The same agent reports to the platform, which adds
+bans across all your servers, the dashboard, reports, AI ban decisions and the threat
+feed from every sensor we run.
 
-What leaves the machine while it is linked, and how every command from the platform is
-verified before the agent acts on it, is described in [ARCHITECTURE.md](ARCHITECTURE.md).
+```
+sudo tarpit-pro init --code XXXX-XXXX-XXXX --whitelist 203.0.113.7
+```
+
+A standalone server is linked later with `tarpit-pro activate <code>`, and a linked one
+becomes standalone again with `tarpit-pro deactivate`. What leaves the machine while it
+is linked, and how every command from the platform is verified before the agent acts on
+it, is described in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Quick start
+
+The agent will not start until you have whitelisted the computers you manage the server
+from (home, office, VPN). It bans every address that touches a decoy port, and a banned
+address cannot reach SSH or Remote Desktop either, so one test from your own computer
+would otherwise lock you out. Pass them to `init` with `--whitelist` (comma separated) or
+add them any time with `tarpit-pro whitelist add`.
 
 From source (Go 1.24 or newer, no C compiler needed):
 
 ```
-git clone <this repository>
-cd tarpit-agent
-make build
-sudo make install
-sudo tarpit-pro init --code XXXX-XXXX-XXXX
+git clone https://github.com/chka/tarpit.pro.git
+cd tarpit.pro
+make build && sudo make install
+sudo tarpit-pro init --local --whitelist 203.0.113.7,198.51.100.0/24
 ```
 
-With the official signed release instead:
+With a TarPit.pro account you can install the official signed release instead. It is
+built from this core plus the commercial components and is set up with a registration
+code; standalone mode and the start-up whitelist check are features of this edition:
 
 ```
 curl -fsSL https://get.tarpit.pro | sudo sh -s -- --code XXXX-XXXX-XXXX
 ```
 
-Full instructions for every platform, cross-compilation and verifying a release are in
-[BUILDING.md](BUILDING.md).
+The [manual](MANUAL.md) covers every command and setting. Building for other platforms and
+verifying a release are in [BUILDING.md](BUILDING.md).
 
 ## Everyday commands
 
@@ -127,6 +143,7 @@ scripts/               install.sh and install.ps1
 ```
 
 Every package starts with a `doc.go` that explains its design before you read the code.
+The [manual](MANUAL.md) is the operator's guide.
 
 ## Contributing
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -21,7 +22,12 @@ Connections from them are not recorded as attacks.
 Entries added here apply to this server only. Whitelist entries from the
 dashboard apply to every server and are listed alongside.
 
+The agent will not start until at least one address you manage this server
+from is whitelisted (observe mode excepted), so a test from your own
+computer can never lock you out.
+
 Examples:
+  tarpit-pro whitelist add 203.0.113.7,198.51.100.0/24 --reason "Home and office"
   tarpit-pro whitelist add 10.0.0.0/8 --reason "Internal network"
   tarpit-pro whitelist add 203.0.113.50 --reason "Monitoring server"
   tarpit-pro whitelist list
@@ -29,9 +35,9 @@ Examples:
 }
 
 var whitelistAddCmd = &cobra.Command{
-	Use:   "add <ip|cidr>",
-	Short: "Never ban an address or range",
-	Args:  cobra.ExactArgs(1),
+	Use:   "add <ip|cidr>[,<ip|cidr>...]",
+	Short: "Never ban these addresses or ranges (comma separated)",
+	Args:  cobra.MinimumNArgs(1),
 	RunE:  runWhitelistAdd,
 }
 
@@ -67,22 +73,14 @@ func loadLocalWhitelist() (*whitelist.Cache, error) {
 }
 
 func runWhitelistAdd(cmd *cobra.Command, args []string) error {
-	network, err := whitelist.Normalize(args[0])
+	added, err := addToWhitelist(splitAddressList(args), whitelistReason)
 	if err != nil {
 		return err
 	}
-	c, err := loadLocalWhitelist()
-	if err != nil {
-		return err
-	}
-	if !c.Add(whitelist.Entry{IPNetwork: network, Description: whitelistReason}) {
-		fmt.Printf("%s is already whitelisted\n", network)
+	if len(added) == 0 {
 		return nil
 	}
-	if err := c.Save(); err != nil {
-		return fmt.Errorf("failed to save the whitelist: %w", err)
-	}
-	printSuccess("Whitelisted %s", network)
+	printSuccess("Whitelisted %s", strings.Join(added, ", "))
 	notifyAgentOfWhitelist()
 	return nil
 }

@@ -190,13 +190,22 @@ func runConfigSet(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
+// runConfigReset restores the default settings but keeps what identifies
+// this server's setup: whether it is standalone or linked, its tier and the
+// platform addresses. Resetting those would turn a standalone server into an
+// uninitialised one that refuses to start, and a linked one into the wrong
+// tier; `deactivate` and `activate` are the commands that change them.
 func runConfigReset(cmd *cobra.Command, args []string) error {
 	cfg := config.Default()
+	if old, err := config.Load(); err == nil {
+		cfg.Cloud = old.Cloud
+		cfg.License = old.License
+	}
 
 	if err := config.Save(cfg); err != nil {
 		return fmt.Errorf("failed to save config: %w", err)
 	}
 
-	fmt.Println("Configuration reset to defaults")
+	fmt.Println("Configuration reset to defaults (standalone or linked setup kept)")
 	return nil
 }

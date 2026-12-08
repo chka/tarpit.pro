@@ -23,7 +23,8 @@ systemd on Linux, a LaunchDaemon on macOS, a Windows service on Windows.
 The binary is copied to ` + osservice.BinaryPath() + ` and the
 configuration moves to the machine-wide location the service reads. If this
 server is already initialized the service starts at once; otherwise run
-'tarpit-pro init --code <CODE>' first.
+'tarpit-pro init --local' (standalone) or 'tarpit-pro init --code <CODE>'
+first.
 
 Requires root (sudo) on Linux and macOS, an Administrator PowerShell on Windows.`,
 	Args: cobra.NoArgs,
@@ -98,7 +99,7 @@ func runInstall(cmd *cobra.Command, args []string) error {
 
 	if !canStart() {
 		printWarning("This server is not initialized yet, so the service was not started.")
-		fmt.Printf("  Run %s, then %s\n", cyan(selfCmd()+" init --code <CODE>"), cyan(selfCmd()+" service start"))
+		fmt.Printf("  Run %s, then %s\n", cyan(selfCmd()+" init --local -w <your IPs>"), cyan(selfCmd()+" service start"))
 		return nil
 	}
 
@@ -135,7 +136,7 @@ func serviceAction(verb string, fn func() error) func(*cobra.Command, []string) 
 			return err
 		}
 		if verb != "stop" && !canStart() {
-			return fmt.Errorf("TarPit.pro not initialized. Run '%s init --code <CODE>' first", selfCmd())
+			return fmt.Errorf("TarPit.pro not initialized. Run '%s init --local' or '%s init --code <CODE>' first", selfCmd(), selfCmd())
 		}
 		if err := fn(); err != nil {
 			return err

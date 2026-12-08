@@ -301,10 +301,10 @@ func (h *Honeypot) acceptConnections(ctx context.Context, listener net.Listener,
 	}
 }
 
-// paidSpillDir only lets paid tiers write large captures: free tiers keep no
-// payload at all, so a file would never be uploaded.
+// paidSpillDir only lets tiers that keep payloads write large captures: a
+// tier that keeps none would leave the file on disk with nothing to read it.
 func paidSpillDir(c Config) string {
-	if c.Tier == "starter" || c.Tier == "pro" {
+	if config.KeepsPayload(c.Tier) {
 		return c.CaptureSpillDir
 	}
 	return ""
@@ -508,7 +508,7 @@ func BuildAttackRecord(remoteAddr *net.TCPAddr, port int, bannerSent string, sta
 		WasBanned:  true,
 	}
 
-	if (tier == "starter" || tier == "pro") && len(payload) > 0 {
+	if config.KeepsPayload(tier) && len(payload) > 0 {
 		attack.PayloadHex = hex.EncodeToString(payload)
 		attack.PayloadASCII = sanitizeASCII(payload)
 		attack.PayloadSize = len(payload)

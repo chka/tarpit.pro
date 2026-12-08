@@ -24,14 +24,14 @@ var attacksShowCmd = &cobra.Command{
 	Long: `Show one attack from this server's local storage. The ID can be shortened to
 any unique prefix, like the 8 characters 'attacks list --local' prints.
 
-The captured payload is shown on the Starter and Pro tiers.`,
+The captured payload is shown on the Starter and Pro tiers and on a standalone server.`,
 	Args: cobra.ExactArgs(1),
 	RunE: runAttacksShow,
 }
 
 var attacksExportCmd = &cobra.Command{
 	Use:   "export",
-	Short: "Export this server's recorded attacks as JSON or CSV (Pro)",
+	Short: "Export this server's recorded attacks as JSON or CSV (Pro or standalone)",
 	Long: `Export the attacks stored on this server for analysis or compliance reporting.
 
 The format follows --format, or else the output file's extension, or else JSON.
@@ -85,10 +85,10 @@ func runAttacksShow(cmd *cobra.Command, args []string) error {
 }
 
 // formatAttackDetail renders one attack for `attacks show`.
-// showsPayload matches the platform, which keeps payloads for Starter
-// ("basic" there) and Pro.
+// showsPayload follows config.KeepsPayload: a tier that never stored a
+// payload has none to show.
 func showsPayload(tier string) bool {
-	return tier == "starter" || tier == "basic" || tier == "pro"
+	return config.KeepsPayload(tier)
 }
 
 func formatAttackDetail(a *honeypot.Attack, withPayload bool) string {
@@ -162,7 +162,9 @@ func pick(c bool, a, b string) string {
 
 func runAttacksExport(cmd *cobra.Command, args []string) error {
 	cfg := config.LoadOrDefault()
-	if cfg.License.Tier != "pro" {
+	// A standalone agent's history is only on this machine, so export is
+	// the only way to get it out.
+	if cfg.License.Tier != "pro" && cfg.License.Tier != config.TierLocal {
 		return fmt.Errorf("attack export requires the Pro tier (this server is on %s)", cfg.License.Tier)
 	}
 	format, err := exportFormatFor(exportFormat, exportOutput)

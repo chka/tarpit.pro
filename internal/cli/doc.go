@@ -25,7 +25,8 @@
 // "help" and "completion" on its own.
 //
 //	tarpit-pro [-v|--verbose]
-//	├── init --code <CODE> [--no-start]       register this server (alias flag --token)
+//	├── init --local | --code <CODE> [-w <ips>] [--no-start]
+//	│                                         set up standalone, or register with the platform
 //	├── activate <code> [--no-start]          same as init; also relinks a deactivated server
 //	├── deactivate                            delete the credentials and run local only
 //	├── start [-f|--foreground] [--no-root]   run the agent in this process
@@ -102,10 +103,16 @@
 //     attacks to the platform, receives fleet bans, whitelist entries and
 //     settings, and the paid-tier commands (fleet, threats, ai, cve update,
 //     attacks list without --local) work.
-//   - Standalone. "deactivate" sets cloud.disabled in config.yaml, drops the
-//     tier to free and deletes the secret. The agent then traps, records and
-//     bans on its own, with no platform connection at all. "activate"
-//     returns it to the cloud-connected state.
+//   - Standalone. "init --local" on a new server, or "deactivate" on a
+//     linked one, sets cloud.disabled in config.yaml and the tier to
+//     "local" (full local capture, 90 days of local history) and leaves no
+//     secret. The agent then traps, records and bans on its own, with no
+//     platform connection at all. "activate" links it.
+//
+// In either state "start" refuses to run until the operator has whitelisted
+// at least one address the server is managed from (admin_whitelist.go), so
+// a test from their own computer cannot lock them out. Observe mode, which
+// never changes the firewall, is exempt.
 //
 // Commands that only read or edit local state (ports, config, whitelist,
 // bans, attacks show, attacks list --local, cve list, cve status) work in

@@ -52,7 +52,7 @@ The version a binary reports is `Version` in `internal/cli/start.go`.
 
 ```
 make build && sudo make install            # copies to /usr/local/bin, registers the service
-sudo tarpit-pro init --code XXXX-XXXX-XXXX # registration code from your dashboard
+sudo tarpit-pro init --local -w 203.0.113.7  # your management IPs; or --code to link
 sudo tarpit-pro status
 ```
 
@@ -67,7 +67,7 @@ From an elevated PowerShell:
 
 ```
 .\tarpit-pro-windows-amd64.exe install
-& "$env:ProgramFiles\TarPit.pro\tarpit-pro.exe" init --code XXXX-XXXX-XXXX
+& "$env:ProgramFiles\TarPit.pro\tarpit-pro.exe" init --local --whitelist 203.0.113.7
 ```
 
 `install` copies the binary to `%ProgramFiles%\TarPit.pro\tarpit-pro.exe` and registers it. The service registers with the Windows Service Control Manager with recovery actions
@@ -83,6 +83,10 @@ Linux and macOS:
 ```
 curl -fsSL https://get.tarpit.pro | sudo sh -s -- --code XXXX-XXXX-XXXX
 ```
+
+The official release is for servers linked to a TarPit.pro account. Standalone mode
+(`init --local`) and the start-up whitelist check are features of this edition, so build
+from source for a standalone server.
 
 Windows, from an elevated PowerShell (the first statement enables TLS 1.2, which Windows
 PowerShell 5.1 and older do not use by default):

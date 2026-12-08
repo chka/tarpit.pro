@@ -480,6 +480,57 @@ func (s *SQLiteStore) EnforceUnsyncedCap(cap int) (int64, error) {
 	return result.RowsAffected()
 }
 
+// CleanupOlderThan deletes every attack older than maxAge, synced or not.
+// A standalone agent has no platform to deliver to, so every row is local
+// history and the sync flag carries no meaning for retention.
+func (s *SQLiteStore) CleanupOlderThan(maxAge time.Duration) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	result, err := s.db.Exec(`DELETE FROM attacks WHERE timestamp < ?`, time.Now().Add(-maxAge))
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+// EnforceTotalCap deletes the oldest attacks once the table holds more than
+// cap rows, whatever their sync state.
+func (s *SQLiteStore) EnforceTotalCap(cap int) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var count int
+	if err := s.db.QueryRow("SELECT COUNT(*) FROM attacks").Scan(&count); err != nil {
+		return 0, err
+	}
+	if count <= cap {
+		return 0, nil
+	}
+	result, err := s.db.Exec(`
+		DELETE FROM attacks WHERE id IN (
+			SELECT id FROM attacks ORDER BY timestamp ASC LIMIT ?
+		)
+	`, count-cap)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+// RetireStaleUnsynced marks unsynced attacks older than maxAge as synced
+// without sending them. It runs when a linked agent starts, so that history
+// recorded while the server was standalone stays readable locally but is not
+// uploaded in bulk the moment the server is linked to an account; a linked
+// agent would have given up on rows that old anyway.
+func (s *SQLiteStore) RetireStaleUnsynced(maxAge time.Duration) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	result, err := s.db.Exec(`UPDATE attacks SET synced = 1 WHERE synced = 0 AND timestamp < ?`, time.Now().Add(-maxAge))
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 // UnsyncedCount returns the number of attacks waiting for acknowledgement.
 func (s *SQLiteStore) UnsyncedCount() (int, error) {
 	s.mu.RLock()

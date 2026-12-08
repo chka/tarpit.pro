@@ -124,11 +124,16 @@ address.
 banned; backends only add and remove rules. Protection rules are therefore identical on
 every operating system.
 
+**The agent can never lock out its operator.** It refuses to start until at least one
+address the server is managed from is whitelisted, because a ban blocks every port and an
+operator testing the decoys from their own computer is indistinguishable from an
+attacker. Observe mode, which never touches the firewall, is exempt.
+
 **The agent can never lock out its own platform.** TarPit.pro's infrastructure addresses
 are installed in the ban manager before the first ban can happen, and loopback is always
 protected.
 
-**Local first.** Trapping, recording and banning work without the platform. The platform
+**Local first.** Trapping, recording and banning work without the platform. The agent can run with no account at all. The platform
 adds central reporting, fleet bans and remote management; losing it degrades those and
 nothing else.
 
@@ -194,8 +199,9 @@ embeds the official key by default.
 - **Honey collector** (`--honeycollector`): keep attackers coming back to capture their
   full tooling; ban only sources that flood the decoys, report each source to the fleet at
   most once per ban period.
-- **Deactivated** (`tarpit-pro deactivate`): no platform link; trap, record and ban
-  locally only.
+- **Standalone** (`tarpit-pro init --local`, or `tarpit-pro deactivate` on a linked
+  server): no platform link. Trap, record and ban locally; the local tier keeps full
+  payloads, credentials, commands and exploits, because none of it leaves the machine.
 
 ## 9. Known limitations of this edition
 

@@ -30,7 +30,7 @@ func runStatus(cmd *cobra.Command, args []string) error {
 	if !canStart() {
 		fmt.Printf("%s %s\n", bold("Status:"), yellow("Not initialized"))
 		fmt.Println()
-		fmt.Printf("Run %s to initialize.\n", cyan("tarpit-pro init --code <CODE>"))
+		fmt.Printf("Run %s to initialize.\n", cyan("tarpit-pro init --local")+" (standalone) or "+cyan("tarpit-pro init --code <CODE>"))
 		return nil
 	}
 

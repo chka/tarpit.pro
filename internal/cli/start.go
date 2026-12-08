@@ -137,6 +137,9 @@ func startAgent(parent context.Context, cmd *cobra.Command, underSCM bool) error
 			return fmt.Errorf("failed to save observe setting: %w", err)
 		}
 	}
+	if err := requireAdminWhitelist(cfg.Observe); err != nil {
+		return err
+	}
 	if cmd.Flags().Changed("honeycollector") {
 		cfg.HoneyCollector = startCollector
 		if err := config.Save(cfg); err != nil {

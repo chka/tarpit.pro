@@ -66,7 +66,8 @@
 //
 // # Retention
 //
-// Three limits keep the database bounded on a host under sustained attack.
+// On a linked agent three limits keep the database bounded on a host under
+// sustained attack.
 //
 //   - Synced rows are deleted seven days after the attack. Local history
 //     serves the CLI's "attacks list" and short-term inspection; the platform
@@ -79,6 +80,13 @@
 //   - At most 50,000 unsynced rows are kept; above that the oldest are
 //     dropped first. This bounds disk use during a long outage combined with
 //     a heavy attack.
+//
+// A standalone agent never syncs, so those rules would delete its whole
+// history after a day. It is cleaned by age and size instead: rows older
+// than 90 days go, and at most 100,000 are kept, oldest first. When a
+// standalone server is later linked, rows older than 24 hours are marked
+// synced at start without being sent, so they stay readable locally and
+// the platform does not receive months of history in one burst.
 //
 // The cleanup runs hourly. Test attacks are never stored at all; they exist
 // only to show up on the dashboard.

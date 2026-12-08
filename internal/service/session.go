@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tarpit-pro/tarpit-agent/internal/config"
 	"github.com/tarpit-pro/tarpit-agent/internal/honeypot"
 )
 
@@ -536,7 +537,7 @@ func (s *Session) Attack(remote *net.TCPAddr, start time.Time, tier string, spil
 	if _, udp := s.conn.(*packetConn); udp && !s.verified {
 		a.WasBanned = false
 	}
-	if tier != "starter" && tier != "pro" {
+	if !config.KeepsPayload(tier) {
 		return a
 	}
 

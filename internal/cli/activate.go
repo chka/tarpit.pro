@@ -83,5 +83,5 @@ func runDeactivate(cmd *cobra.Command, args []string) error {
 // deactivateConfig turns cfg into a local-only configuration.
 func deactivateConfig(cfg *config.Config) {
 	cfg.Cloud.Disabled = true
-	cfg.License.Tier = "free"
+	cfg.License.Tier = config.TierLocal
 }

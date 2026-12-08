@@ -187,7 +187,7 @@ func TestDeactivateConfig(t *testing.T) {
 	cfg.License.Tier = "pro"
 	cfg.Cloud.ReceiverURL = "https://receiver-eu02.tarpit.pro"
 	deactivateConfig(cfg)
-	if !cfg.Cloud.Disabled || cfg.License.Tier != "free" {
+	if !cfg.Cloud.Disabled || cfg.License.Tier != config.TierLocal {
 		t.Errorf("after deactivate: %+v %+v", cfg.Cloud, cfg.License)
 	}
 }

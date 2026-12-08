@@ -19,33 +19,72 @@ import (
 
 var initCmd = &cobra.Command{
 	Use:   "init",
-	Short: "Initialize TarPit.pro with a registration code",
-	Long: `Initialize TarPit.pro by providing your registration code.
+	Short: "Set up TarPit.pro standalone or with a registration code",
+	Long: `Set up TarPit.pro on this server, in one of two ways.
 
-Registration code format: XXXX-XXXX-XXXX (from your TarPit.pro dashboard)
+Standalone, with no account:
+  tarpit-pro init --local --whitelist 203.0.113.7,198.51.100.0/24
 
-Example:
-  tarpit-pro init --code ABCD-1234-EFGH
+The agent traps, records and bans attackers on this server only. Attack
+history, captured credentials, commands and payloads stay in local storage
+and nothing is sent anywhere.
 
-The agent will automatically detect your server's IP and register
-itself with the platform.`,
+Linked to a TarPit.pro account:
+  tarpit-pro init --code ABCD-1234-EFGH --whitelist 203.0.113.7
+
+The registration code comes from your TarPit.pro dashboard. The agent
+registers itself with the platform, which adds bans across all your servers, the
+dashboard, reports and AI ban decisions. A standalone server can be linked
+later with 'tarpit-pro activate <code>'.
+
+--whitelist takes the addresses you manage this server from (home, office,
+VPN), comma separated. They are never banned. The agent will not start
+until at least one is whitelisted, because a single connection from your
+own computer to a decoy port would otherwise lock you out of the server.
+Addresses can also be added at any time with 'tarpit-pro whitelist add'.`,
 	RunE: runInit,
 }
 
 var initCode string
 var noAutoStart bool
+var initLocal bool
+var initWhitelist string
 
 func init() {
 	initCmd.Flags().StringVarP(&initCode, "code", "c", "", "Registration code from dashboard (e.g., ABCD-1234-EFGH)")
 	// Keep --token as alias for backwards compatibility
 	initCmd.Flags().StringVarP(&initCode, "token", "t", "", "Registration code (alias for --code)")
 	initCmd.Flags().BoolVar(&noAutoStart, "no-start", false, "Don't start the agent automatically after initialization")
+	initCmd.Flags().BoolVar(&initLocal, "local", false, "Run standalone on this server, without a TarPit.pro account")
+	initCmd.Flags().StringVarP(&initWhitelist, "whitelist", "w", "", "Addresses you manage this server from, comma separated; they are never banned")
 	rootCmd.AddCommand(initCmd)
 }
 
 func runInit(cmd *cobra.Command, args []string) error {
+	// The whitelist is settled before anything else: a registration code is
+	// single use, so failing after registering would waste it.
+	if initWhitelist != "" {
+		added, err := addToWhitelist(splitAddressList([]string{initWhitelist}), "added by init")
+		if err != nil {
+			return err
+		}
+		if len(added) > 0 {
+			printSuccess("Whitelisted %s", strings.Join(added, ", "))
+		}
+	}
+	if !noAutoStart {
+		if err := requireAdminWhitelist(config.LoadOrDefault().Observe); err != nil {
+			return err
+		}
+	}
+	if initLocal {
+		if initCode != "" {
+			return fmt.Errorf("use either --local or --code, not both")
+		}
+		return runInitLocal()
+	}
 	if initCode == "" {
-		return fmt.Errorf("registration code is required (use --code or --token)")
+		return fmt.Errorf("a registration code is required (--code), or use --local to run without an account")
 	}
 
 	// Registration codes with trp_reg_ prefix are passed as-is: they are
@@ -162,6 +201,38 @@ func runSelfRegistration(cmd *cobra.Command, registrationCode string) error {
 		fmt.Println()
 	}
 
+	return startAfterInit()
+}
+
+// runInitLocal writes a standalone configuration: cloud sync off and the
+// local tier, which keeps everything it captures on this machine. A server
+// that is already linked is left alone, because switching it here would
+// leave it registered in the dashboard; deactivate is the command that
+// unlinks it properly.
+func runInitLocal() error {
+	if config.IsInitialized() {
+		return fmt.Errorf("this server is linked to a TarPit.pro account; run 'tarpit-pro deactivate' to switch it to standalone")
+	}
+	cfg := config.LoadOrDefault()
+	deactivateConfig(cfg)
+	if err := config.Save(cfg); err != nil {
+		return fmt.Errorf("failed to save config: %w", err)
+	}
+	printSuccess("TarPit.pro set up standalone")
+	fmt.Println()
+	fmt.Printf("  %s  %s\n", dim("Config:"), config.ConfigPath())
+	fmt.Printf("  %s   %s profile (see 'tarpit-pro ports list')\n", dim("Ports:"), cfg.Ports.Profile)
+	fmt.Println()
+	fmt.Println("  Attackers are trapped, recorded and banned on this server; nothing is")
+	fmt.Println("  sent to TarPit.pro. To ban attackers on all your servers and add reports,")
+	fmt.Printf("  link it to an account later with %s.\n", cyan("tarpit-pro activate <code>"))
+	fmt.Println()
+	return startAfterInit()
+}
+
+// startAfterInit starts the agent once init has written its configuration,
+// unless --no-start was given.
+func startAfterInit() error {
 	// Auto-start by default (use --no-start to skip)
 	if !noAutoStart {
 		// An installed service is restarted onto the new registration; a
@@ -351,7 +422,7 @@ func checkFirewallForInit() error {
 // checkInitialized returns an error if TarPit.pro has not been initialized
 func checkInitialized() error {
 	if !config.IsInitialized() {
-		return fmt.Errorf("TarPit.pro not initialized. Run 'tarpit-pro init --code <CODE>' first")
+		return fmt.Errorf("TarPit.pro not initialized. Run 'tarpit-pro init --local' (standalone) or 'tarpit-pro init --code <CODE>' first")
 	}
 	return nil
 }
