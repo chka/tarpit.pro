@@ -31,7 +31,9 @@
 // payload size when the operator's capture limit kept more than the row
 // carries) and source_unverified (set for a datagram session whose source
 // never proved it owns its address, so the platform keeps that forgeable
-// address out of fleet bans). Indexes on synced and on timestamp
+// address out of fleet bans) and bait_from (the address the web maze handed
+// the credentials in this attack to, which ties a second address to the
+// same actor). Indexes on synced and on timestamp
 // serve the two hot queries: "what is still unsent" and "what happened
 // recently".
 //

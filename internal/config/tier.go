@@ -19,3 +19,9 @@ func KeepsPayload(tier string) bool {
 	}
 	return false
 }
+
+// HasWebGuard reports whether a tier includes the web tripwire and maze: Pro
+// only, plus a standalone agent, which keeps every feature.
+func HasWebGuard(tier string) bool {
+	return tier == "pro" || tier == TierLocal
+}

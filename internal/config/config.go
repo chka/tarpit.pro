@@ -1,9 +1,13 @@
 package config
 
 import (
+	"crypto/rand"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -29,6 +33,283 @@ type Config struct {
 	// production hosts) but still report ban decisions, so the rest of the
 	// fleet blocks the attacker.
 	Observe bool `yaml:"observe,omitempty"`
+	// Web watches the real web server's access logs for requests no
+	// legitimate visitor makes (tarpit-pro web enable).
+	Web WebConfig `yaml:"web,omitempty"`
+}
+
+// WebConfig holds the web tripwire settings. Zero values mean the defaults
+// (see WithDefaults), so configs written before the tripwire existed load as
+// disabled with sane numbers.
+type WebConfig struct {
+	Enabled bool `yaml:"enabled"`
+	// DisabledByOperator remembers an explicit `web disable` (or the
+	// dashboard switch), so automatic enabling on Pro never overrides it.
+	DisabledByOperator bool `yaml:"disabled_by_operator,omitempty"`
+	// ConfigRev counts changes from the CLI and the platform, so a platform
+	// push based on an older revision cannot undo a local change it never
+	// saw. DisabledRev is the revision of the operator's last disable.
+	ConfigRev       int64     `yaml:"config_rev,omitempty"`
+	ConfigChangedAt time.Time `yaml:"config_changed_at,omitempty"`
+	DisabledRev     int64     `yaml:"disabled_rev,omitempty"`
+	// ReadyDays and ReadyRequests define a ready family: that long and that
+	// many requests without a false positive or anything new about the site.
+	ReadyDays     int   `yaml:"ready_days,omitempty"`
+	ReadyRequests int64 `yaml:"ready_requests,omitempty"`
+	// BanCommercialScanners bans commercial vulnerability scanners (Qualys,
+	// Nessus, ...) instead of only recording them.
+	BanCommercialScanners bool `yaml:"ban_commercial_scanners,omitempty"`
+	// Logs are the access logs to follow; empty means auto-detect the usual
+	// nginx and apache locations.
+	Logs []string `yaml:"logs,omitempty"`
+	// Port is the TargetPort web detections are reported under.
+	Port int `yaml:"port,omitempty"`
+	// LearnDays is when status starts reminding the operator to review
+	// arming; learning only ends with tarpit-pro web arm.
+	LearnDays      int           `yaml:"learn_days,omitempty"`
+	BurstThreshold int           `yaml:"burst_threshold,omitempty"`
+	BurstWindow    time.Duration `yaml:"burst_window,omitempty"`
+	// Exceptions are requests the operator taught are normal for this site
+	// (usually from a detection seen while learning).
+	Exceptions []WebException `yaml:"exceptions,omitempty"`
+	// DenyRules are the operator's "ban this" verdicts: requests they match
+	// ban at once and fleet-wide, whatever state the families are in.
+	DenyRules []WebDenyRule `yaml:"deny_rules,omitempty"`
+	// TrustedProxies are addresses or CIDRs whose log lines hide the real
+	// client, so they are never banned.
+	TrustedProxies []string `yaml:"trusted_proxies,omitempty"`
+	// TrapPaths are the honeylinks and robots.txt traps; any request to one
+	// is an attack.
+	TrapPaths []string   `yaml:"trap_paths,omitempty"`
+	Maze      MazeConfig `yaml:"maze,omitempty"`
+}
+
+// WebException stops matching requests from counting as detections or
+// burst misses. An exception without a family never covers secret files
+// (.env, .git, .aws): those need family secret_files named explicitly.
+type WebException struct {
+	ID          string    `yaml:"id" json:"id"`
+	Path        string    `yaml:"path" json:"path"`
+	Match       string    `yaml:"match" json:"match"` // exact or prefix
+	Family      string    `yaml:"family,omitempty" json:"family"`
+	Status      int       `yaml:"status,omitempty" json:"status"` // 0: any
+	Note        string    `yaml:"note,omitempty" json:"note"`
+	CreatedAt   time.Time `yaml:"created_at" json:"created_at"`
+	CreatedFrom string    `yaml:"created_from,omitempty" json:"created_from"`
+}
+
+// WebDenyRule marks requests as attacks: the mirror of WebException,
+// without a family (deny rules are their own family, custom).
+type WebDenyRule struct {
+	ID          string    `yaml:"id" json:"id"`
+	Path        string    `yaml:"path" json:"path"`
+	Match       string    `yaml:"match" json:"match"`             // exact or prefix
+	Status      int       `yaml:"status,omitempty" json:"status"` // 0: any
+	Note        string    `yaml:"note,omitempty" json:"note"`
+	CreatedAt   time.Time `yaml:"created_at" json:"created_at"`
+	CreatedFrom string    `yaml:"created_from,omitempty" json:"created_from"`
+}
+
+// MaxWebDenyRules caps deny rules per server, as for exceptions.
+const MaxWebDenyRules = 500
+
+// Validate checks a deny rule. "/" is refused exact or as a prefix: it
+// would ban every visitor.
+func (d WebDenyRule) Validate() error {
+	if !strings.HasPrefix(d.Path, "/") || len(d.Path) > MaxWebExceptionPath {
+		return fmt.Errorf("deny path must start with / and be at most %d characters", MaxWebExceptionPath)
+	}
+	if strings.Trim(d.Path, "/") == "" {
+		return fmt.Errorf("a deny rule on / would ban every visitor")
+	}
+	if d.Match != WebExceptionExact && d.Match != WebExceptionPrefix {
+		return fmt.Errorf("deny match must be exact or prefix, got %q", d.Match)
+	}
+	if d.Status != 0 && (d.Status < 100 || d.Status > 599) {
+		return fmt.Errorf("deny status must be 0 or 100-599, got %d", d.Status)
+	}
+	if len(d.Note) > MaxWebExceptionNote {
+		return fmt.Errorf("deny note is longer than %d characters", MaxWebExceptionNote)
+	}
+	return nil
+}
+
+// Same reports whether a deny rule and an exception describe the same
+// requests, which the operator cannot mean both ways.
+func (d WebDenyRule) Same(x WebException) bool {
+	return d.Path == x.Path && d.Match == x.Match && d.Status == x.Status
+}
+
+// NewWebDenyID returns an id in the platform's dny_<10 random> form.
+func NewWebDenyID() string { return "dny_" + NewWebExceptionID()[4:] }
+
+// Exception limits, shared with the platform's validation.
+const (
+	MaxWebExceptions     = 500
+	MaxWebExceptionPath  = 512
+	MaxWebExceptionNote  = 200
+	WebExceptionExact    = "exact"
+	WebExceptionPrefix   = "prefix"
+	MaxWebBurstThreshold = 256
+)
+
+// WebFamilies are the web tripwire's detection families (webguard.Families
+// is the authority; a webguard test keeps the two equal).
+var WebFamilies = []string{
+	"secret_files", "traversal", "exploits", "webshells", "admin_panels",
+	"scanner_tools", "burst", "traps", "maze",
+}
+
+// Validate rejects an exception the tripwire cannot apply.
+func (x WebException) Validate() error {
+	if !strings.HasPrefix(x.Path, "/") || len(x.Path) > MaxWebExceptionPath {
+		return fmt.Errorf("exception path must start with / and be at most %d characters", MaxWebExceptionPath)
+	}
+	if x.Match != WebExceptionExact && x.Match != WebExceptionPrefix {
+		return fmt.Errorf("exception match must be exact or prefix, got %q", x.Match)
+	}
+	if x.Family != "" && !slices.Contains(WebFamilies, x.Family) {
+		return fmt.Errorf("exception family %q unknown", x.Family)
+	}
+	if x.Status != 0 && (x.Status < 100 || x.Status > 599) {
+		return fmt.Errorf("exception status must be 0 or 100-599, got %d", x.Status)
+	}
+	if len(x.Note) > MaxWebExceptionNote {
+		return fmt.Errorf("exception note is longer than %d characters", MaxWebExceptionNote)
+	}
+	return nil
+}
+
+func validIPOrCIDR(s string) bool {
+	if net.ParseIP(s) != nil {
+		return true
+	}
+	_, _, err := net.ParseCIDR(s)
+	return err == nil
+}
+
+// NewWebExceptionID returns an id in the platform's exc_<10 random> form.
+func NewWebExceptionID() string {
+	const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
+	b := make([]byte, 10)
+	if _, err := rand.Read(b); err != nil {
+		panic(err) // crypto/rand failing means the OS is broken
+	}
+	for i := range b {
+		b[i] = alphabet[int(b[i])%len(alphabet)]
+	}
+	return "exc_" + string(b)
+}
+
+// MazeConfig sends banned addresses that come back on 80/443 into a slow,
+// endless maze of bait pages instead of dropping them.
+type MazeConfig struct {
+	Enabled   bool `yaml:"enabled"`
+	HTTPPort  int  `yaml:"http_port,omitempty"`
+	HTTPSPort int  `yaml:"https_port,omitempty"`
+}
+
+// Web tripwire defaults and limits.
+const (
+	DefaultWebPort          = 443
+	DefaultWebLearnDays     = 7
+	DefaultBurstThreshold   = 20
+	DefaultBurstWindow      = 60 * time.Second
+	DefaultMazeHTTPPort     = 48080
+	DefaultMazeHTTPSPort    = 48443
+	DefaultWebReadyDays     = 7
+	DefaultWebReadyRequests = 100
+)
+
+// Touch records a change to the web settings.
+func (w *WebConfig) Touch() {
+	w.ConfigRev++
+	w.ConfigChangedAt = time.Now().UTC().Truncate(time.Second)
+}
+
+// WithDefaults fills every unset field with its default.
+func (w WebConfig) WithDefaults() WebConfig {
+	if w.Port == 0 {
+		w.Port = DefaultWebPort
+	}
+	if w.LearnDays == 0 {
+		w.LearnDays = DefaultWebLearnDays
+	}
+	if w.BurstThreshold == 0 {
+		w.BurstThreshold = DefaultBurstThreshold
+	}
+	if w.BurstWindow == 0 {
+		w.BurstWindow = DefaultBurstWindow
+	}
+	if w.Maze.HTTPPort == 0 {
+		w.Maze.HTTPPort = DefaultMazeHTTPPort
+	}
+	if w.Maze.HTTPSPort == 0 {
+		w.Maze.HTTPSPort = DefaultMazeHTTPSPort
+	}
+	if w.ReadyDays == 0 {
+		w.ReadyDays = DefaultWebReadyDays
+	}
+	if w.ReadyRequests == 0 {
+		w.ReadyRequests = DefaultWebReadyRequests
+	}
+	return w
+}
+
+// Validate rejects settings the tripwire cannot run with. Zero values are
+// valid: they mean the default.
+func (w WebConfig) Validate() error {
+	w = w.WithDefaults()
+	if w.LearnDays < 1 {
+		return fmt.Errorf("web.learn_days must be positive, got %d", w.LearnDays)
+	}
+	if w.Port < 1 || w.Port > 65535 {
+		return fmt.Errorf("web.port must be 1-65535, got %d", w.Port)
+	}
+	if w.BurstThreshold < 1 || w.BurstThreshold > MaxWebBurstThreshold {
+		return fmt.Errorf("web.burst_threshold must be 1-%d, got %d", MaxWebBurstThreshold, w.BurstThreshold)
+	}
+	if w.BurstWindow < time.Second {
+		return fmt.Errorf("web.burst_window must be at least 1s, got %s", w.BurstWindow)
+	}
+	for _, p := range []int{w.Maze.HTTPPort, w.Maze.HTTPSPort} {
+		if p < 1 || p > 65535 {
+			return fmt.Errorf("web.maze ports must be 1-65535, got %d", p)
+		}
+	}
+	if w.Maze.HTTPPort == w.Maze.HTTPSPort {
+		return fmt.Errorf("web.maze.http_port and https_port must differ")
+	}
+	if w.ReadyDays < 1 || w.ReadyRequests < 1 {
+		return fmt.Errorf("web.ready_days and web.ready_requests must be positive")
+	}
+	for _, p := range w.TrustedProxies {
+		if !validIPOrCIDR(p) {
+			return fmt.Errorf("web.trusted_proxies: %q is not an IP or CIDR", p)
+		}
+	}
+	if len(w.Exceptions) > MaxWebExceptions {
+		return fmt.Errorf("web.exceptions: at most %d, got %d", MaxWebExceptions, len(w.Exceptions))
+	}
+	for _, x := range w.Exceptions {
+		if err := x.Validate(); err != nil {
+			return fmt.Errorf("web.exceptions %s: %w", x.ID, err)
+		}
+	}
+	if len(w.DenyRules) > MaxWebDenyRules {
+		return fmt.Errorf("web.deny_rules: at most %d, got %d", MaxWebDenyRules, len(w.DenyRules))
+	}
+	for _, d := range w.DenyRules {
+		if err := d.Validate(); err != nil {
+			return fmt.Errorf("web.deny_rules %s: %w", d.ID, err)
+		}
+		for _, x := range w.Exceptions {
+			if d.Same(x) {
+				return fmt.Errorf("web.deny_rules %s is the same as exception %s", d.ID, x.ID)
+			}
+		}
+	}
+	return nil
 }
 
 // PortsConfig holds port configuration
@@ -129,6 +410,7 @@ func Default() *Config {
 		License: LicenseConfig{
 			Tier: "free",
 		},
+		Web: WebConfig{}.WithDefaults(),
 	}
 }
 

@@ -16,13 +16,14 @@ behind it are in [ARCHITECTURE.md](ARCHITECTURE.md).
 5. [Configuration file](#5-configuration-file)
 6. [Ports](#6-ports)
 7. [Banning](#7-banning)
-8. [Attack data](#8-attack-data)
-9. [Running as a service](#9-running-as-a-service)
-10. [Linking, unlinking and upgrades](#10-linking-unlinking-and-upgrades)
-11. [Security notes](#11-security-notes)
-12. [Troubleshooting](#12-troubleshooting)
-13. [Uninstall](#13-uninstall)
-14. [FAQ](#14-faq)
+8. [Web tripwire](#8-web-tripwire)
+9. [Attack data](#9-attack-data)
+10. [Running as a service](#10-running-as-a-service)
+11. [Linking, unlinking and upgrades](#11-linking-unlinking-and-upgrades)
+12. [Security notes](#12-security-notes)
+13. [Troubleshooting](#13-troubleshooting)
+14. [Uninstall](#14-uninstall)
+15. [FAQ](#15-faq)
 
 > **Whitelist your own addresses first.** The agent bans every address that connects to a
 > decoy port, yours included. A ban drops all traffic from that address: SSH and Remote
@@ -63,6 +64,10 @@ For each connection to a decoy the agent:
 The ban is applied when the connection ends, so with the default tarpit an attacker is
 banned within two minutes of first connecting.
 
+On Pro and standalone servers the web tripwire extends this to your real website: it reads
+the access logs and treats requests no visitor makes (`.env`, `.git`, exploit URLs,
+webshells) as attacks, see [8](#8-web-tripwire).
+
 Linked to a TarPit.pro account, the agent also reports attacks and bans to the platform,
 which propagates bans to your other servers and adds the dashboard, reports and remote
 management. Standalone, nothing about the attacks leaves the machine.
@@ -76,7 +81,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the full design.
 | Operating systems | Linux, macOS, Windows |
 | Architectures | amd64, arm64 (release builds in `make dist`) |
 | Linux firewall | `nft` (nftables) or `iptables`; one must be on the PATH |
-| macOS firewall | pf (`pfctl`); see [12.7](#127-macos-bans-do-not-take-effect) |
+| macOS firewall | pf (`pfctl`); see [13.7](#137-macos-bans-do-not-take-effect) |
 | Windows firewall | Windows Defender Firewall, driven through `netsh advfirewall` |
 | Service manager | systemd (Linux), launchd (macOS), Service Control Manager (Windows) |
 | Build | Go 1.24 or newer, no C compiler; see [BUILDING.md](BUILDING.md) |
@@ -194,7 +199,7 @@ setting and whether the cloud link is off.
 At start the agent prints `Listening on N ports` and a line
 `Warning: Failed to listen on port P: <error>` for every port it could not bind. Those lines
 are in the service log (`tarpit-pro logs` on Linux, the log file on macOS and Windows; see
-[9.3](#93-logs)).
+[10.3](#103-logs)).
 
 To see it work, connect to a decoy port **from a machine that is not whitelisted** and
 that you can afford to have banned, then check `tarpit-pro attacks list` and
@@ -223,6 +228,9 @@ tarpit-pro [-v|--verbose]
 ├── threats list | sync | status              linked, paid tiers
 ├── cve list | update | status
 ├── ai status | recommend | ban               linked, Pro tier
+├── web enable | disable | status | arm | learn | off | snippet
+│       allow | exceptions | unallow | deny | denies | undeny
+│                                             Pro and standalone
 ├── upgrade [-f] [-c]
 ├── version
 ├── completion bash | zsh | fish | powershell
@@ -262,7 +270,7 @@ Behaviour:
   It keeps the rest of an existing `config.yaml` and sets `cloud.disabled: true` and
   `license.tier: local`.
 - `--code` checks on Linux that `iptables` or `nft` is installed, detects the public
-  address through public echo services (see [11.5](#115-outbound-connections)), then
+  address through public echo services (see [12.5](#125-outbound-connections)), then
   exchanges the code over a TLS WebSocket with the regional receivers
   `receiver-eu02.tarpit.pro`, `receiver-us-east.tarpit.pro` and `receiver-asia.tarpit.pro`,
   in that order, until one answers. The returned secret is written to `secret` (mode
@@ -368,7 +376,8 @@ own init system.
 #### `uninstall`
 
 Stop the service and remove its registration. The binary, configuration, attack database
-and firewall rules stay in place. See [13](#13-uninstall) for full removal.
+and ban rules stay in place; the web maze's redirect is removed, because nothing would
+answer on its ports. See [14](#14-uninstall) for full removal.
 
 #### `service start | stop | restart | status`
 
@@ -391,7 +400,7 @@ tarpit-pro service status
 
 On Linux it runs `journalctl -u tarpit-pro --no-pager -n <n> [-f]`, so it shows the systemd
 service only. On macOS it tails `/var/log/tarpit-pro/agent.log` if that file exists and
-otherwise runs `log stream --predicate 'process == "tarpit-pro"'`; see [9.3](#93-logs) for
+otherwise runs `log stream --predicate 'process == "tarpit-pro"'`; see [10.3](#103-logs) for
 where the LaunchDaemon actually writes. On Windows it is not supported.
 
 #### `version`
@@ -409,7 +418,7 @@ Fetches the latest version number from `https://api.tarpit.pro/v1/agent/version`
 the official signed release from `https://releases.tarpit.pro`, verifies its signature and
 signed version and replaces the running binary. It does not restart the service; it prints
 the restart command. A build without the CA public key refuses to upgrade. **An upgrade
-replaces a source build with the official release build.** See [10.4](#104-upgrades).
+replaces a source build with the official release build.** See [11.4](#114-upgrades).
 
 #### `verify` (hidden)
 
@@ -526,7 +535,7 @@ tarpit-pro attacks show 3f2a9c1e
 tarpit-pro attacks export --since 24h --format csv -o attacks.csv
 ```
 
-See [8](#8-attack-data) for what is stored and exported.
+See [9](#9-attack-data) for what is stored and exported.
 
 ### 4.8 Commands for linked servers
 
@@ -554,6 +563,24 @@ The running agent already applies fleet bans and the threat feed on its own (fle
 every 5 minutes and on every push, the threat feed every 6 hours), so the `sync` commands
 are only needed to force an immediate pass.
 
+### 4.9 Web tripwire
+
+| Command | Effect |
+|---|---|
+| `web enable [--log <path>]... [--learn-days <n>] [--maze]` | Turn the tripwire on, optionally naming the logs |
+| `web disable` | Turn the tripwire and the maze off, and keep them off |
+| `web status` | Each family's level, confidence and detections |
+| `web arm <family\|all> [--level local\|everywhere] [--force]` | Start banning on a family's detections; `arm maze` switches the maze on |
+| `web learn <family\|all> [--reset]` | Back to learning; `all --reset` forgets everything learned |
+| `web off <family\|all>` | No detections from a family; `off maze` switches the maze off |
+| `web snippet` | robots.txt lines and hidden links for the trap paths |
+| `web allow <path> [--prefix] [--family <f>] [--status <code>] [--note <text>]` | Teach that requests to a path are normal |
+| `web exceptions`, `web unallow <id>` | List and remove exceptions |
+| `web deny <path> [--prefix] [--status <code>] [--note <text>]` | Ban requests to a path at once, everywhere |
+| `web denies`, `web undeny <id>` | List and remove deny rules |
+
+See [8](#8-web-tripwire).
+
 ## 5. Configuration file
 
 ### 5.1 Location
@@ -573,7 +600,8 @@ gets an ACL that admits only SYSTEM and Administrators.
 
 Changes to `config.yaml`, by `config set`, `ports` or a text editor, take effect at the
 next start. Restart with `sudo tarpit-pro service restart`. The whitelist and unbans are
-the only changes applied to a running agent.
+the only changes applied to a running agent, along with the `web` settings
+([8.7](#87-keys)).
 
 ### 5.2 Keys
 
@@ -685,6 +713,11 @@ sudo tarpit-pro service restart
 | `data/bans.json` | Ban cache, restored at start |
 | `data/protected_ips.json` | Cached list of TarPit.pro infrastructure addresses |
 | `data/payloads/` | Spill directory for captures larger than what one record carries |
+| `data/webguard-state.json` | Web tripwire: family levels and what it learned about the site |
+| `data/webguard-status.json` | Web tripwire: live status for `web status` |
+| `data/webguard-unbans.json` | Web tripwire: deny rule unbans not yet acknowledged by the platform |
+| `data/maze_site.json`, `data/maze_tls.pem` | The maze's made-up site and its certificate |
+| `data/maze_bait.key`, `data/maze_bait_index.json` | The key bait is derived from, and the bait handed out |
 | `logs/tarpit-pro.log` | Windows service log when `logging.file` is empty |
 
 ### 5.5 Environment variables
@@ -825,7 +858,7 @@ rest.
 |---|---|---|
 | Linux | nftables (default when `nft --version` runs) | Element with a timeout in set `banned` (IPv4) or `banned6` (IPv6) of table `inet tarpit-pro`; chain `input` hooked at priority -150 drops it |
 | Linux | iptables (fallback, or `ban.backend: iptables`) | `-s <addr> -j DROP` rule with a `tarpit-pro:` comment in chain `TARPIT-PRO` of iptables and ip6tables, jumped to from position 1 of `INPUT`; uses `iptables-legacy` when the system iptables is the nf_tables variant and the legacy binary exists |
-| Linux | fail2ban (`ban.backend: fail2ban`) | Not functional in this edition, see [12.8](#128-fail2ban-backend) |
+| Linux | fail2ban (`ban.backend: fail2ban`) | Not functional in this edition, see [13.8](#138-fail2ban-backend) |
 | macOS | pf | Address in table `<tarpit_banned>` in anchor `tarpit-pro` (file `/etc/pf.anchors/tarpit-pro`) with one `block drop in quick` rule |
 | Windows | Windows Defender Firewall | Rule pair `TarPitPro-Block-<addr>` (inbound) and `TarPitPro-Block-<addr>-out` (outbound) via `netsh advfirewall` |
 | other | none | Bans are only logged |
@@ -943,9 +976,207 @@ tier keeps payloads those files are uploaded and deleted once the platform confi
 maximum on a standalone server is 1M.** `--capture default` returns to the default (16 KiB
 per connection).
 
-## 8. Attack data
+## 8. Web tripwire
 
-### 8.1 What is stored locally
+The decoy ports catch attackers on services the server never offered. Ports 80 and 443 are
+usually taken by your real website, so no decoy can sit there. The web tripwire covers them
+from the side: it follows your web server's access logs and treats requests no real visitor
+makes as an attack. It only reads the logs, so it is never in your visitors' path and
+cannot slow down or break a page.
+
+It is included on Pro and standalone servers, and runs on honey collectors. It is not
+available on Windows.
+
+### 8.1 Switching it on
+
+On an entitled server the tripwire switches itself on, in learning, as soon as an access
+log is found. Nothing is banned until you arm a family. To turn it on yourself, or to name
+the logs:
+
+```
+sudo tarpit-pro web enable                                   # auto-detect
+sudo tarpit-pro web enable --log /var/www/site/logs/access.log
+sudo tarpit-pro web disable                                  # off, and kept off
+```
+
+Auto-detection looks at `/var/log/nginx/access.log`, `/var/log/apache2/access.log` and
+`/var/log/httpd/access_log`. A log must be in the nginx or Apache `combined` or `common`
+format with the client address first; a log written with host name lookups on is skipped,
+because nothing can be banned for a name. Rotation by rename and by truncation is
+followed.
+
+`web disable` is remembered: the tripwire will not switch itself back on, and a change
+made earlier in the dashboard cannot either. What it learned is kept for the next
+`web enable`.
+
+### 8.2 Families and levels
+
+Detections are grouped into families, each set separately:
+
+| Family | Catches |
+|---|---|
+| `secret_files` | `.env`, `.git`, `.aws`, key files, backups and dumps |
+| `traversal` | `../` path traversal |
+| `exploits` | Exploit URLs and injection payloads |
+| `webshells` | Requests for known webshells |
+| `admin_panels` | Admin panels this site does not run |
+| `scanner_tools` | Scanner user agents (sqlmap, nuclei and the like) |
+| `burst` | A burst of missing pages from one address (default 20 distinct misses in 60 seconds) |
+| `traps` | The hidden links and robots.txt traps, see [8.4](#84-trap-links) |
+| `maze` | Banned addresses returning on 80 and 443, see [8.6](#86-the-maze) |
+
+Each log family has a level:
+
+| Level | Effect |
+|---|---|
+| `learning` | Record what it would have caught, ban nothing |
+| `local` | Ban on this server only, for 24 hours, and tell nobody |
+| `everywhere` | Ban for `ban.duration` and report, so a linked account's other servers block it too |
+| `off` | No detections at all |
+
+All families start in learning. The tripwire learns which paths your site really serves,
+and most rules stay quiet on those: a WordPress site that serves `/wp-admin/` is never
+"probed" for it. Secret files are the exception and fire on any path. CDN edges, the
+proxies you declare and loopback or private addresses are never banned, and search engine
+crawlers are verified by reverse and forward DNS before anything is held against them.
+
+**Confidence** is how far a family's clean streak (no false alarm, nothing new about the
+site) has come towards 7 days and 100 requests; the weaker of the two decides. `local`
+needs 30%, `everywhere` needs 100%. A false alarm, an address that browses like a person
+tripping a rule, restarts the streak and steps the family down one level by itself:
+`everywhere` to `local`, `local` to `learning`.
+
+```
+tarpit-pro web status                              # families, confidence, detections
+sudo tarpit-pro web arm secret_files               # local
+sudo tarpit-pro web arm secret_files --level everywhere
+sudo tarpit-pro web arm all                        # every log family, not the maze
+sudo tarpit-pro web arm burst --force              # below the confidence the level needs
+sudo tarpit-pro web learn burst                    # back to learning
+sudo tarpit-pro web learn all --reset              # forget everything learned
+sudo tarpit-pro web off traversal
+```
+
+Learning detections are stored like any attack (`attacks list`), with an attack type
+starting `web-learn:`; local ones start `web-local:` and armed ones `web:`. They pass the
+whitelist like any attack, so a whitelisted address is never recorded or banned.
+
+Commercial vulnerability scanners that companies run against their own sites under
+contract (Qualys, Nessus and others) are recorded but not banned, unless
+`web.ban_commercial_scanners` is set.
+
+### 8.3 Exceptions and deny rules
+
+When a learning detection is normal traffic for your site, teach it:
+
+```
+sudo tarpit-pro web allow /wp-admin/admin-ajax.php --family admin_panels --status 403
+sudo tarpit-pro web allow /legacy/ --prefix --note "old app, still linked from mail"
+tarpit-pro web exceptions
+sudo tarpit-pro web unallow <id>
+```
+
+An exception without `--family` covers every family except `secret_files`, which must be
+named, so one broad prefix cannot let `.env` probes through. `--status` limits it to one
+response status.
+
+A deny rule is the opposite: requests it matches are banned at once and everywhere,
+whatever state the families are in.
+
+```
+sudo tarpit-pro web deny /old-admin/ --prefix --note "removed in 2024"
+tarpit-pro web denies
+sudo tarpit-pro web undeny <id>
+```
+
+A deny rule on `/` is refused. When a rule and an exception both cover a request, the one
+with the longer path wins and a tie goes to the exception. Each deny rule has a watchdog:
+if it bans three addresses that browse like people within an hour, it pauses itself and
+lifts those bans, because it was drawn too wide. Removing a rule lifts every ban it made
+and nothing else; on a linked server the rest of the fleet lifts them too, including
+servers that were offline at the time. Up to 500 exceptions and 500 deny rules are kept.
+
+### 8.4 Trap links
+
+`web snippet` prints robots.txt `Disallow` lines for half of this server's trap paths and
+a block of hidden links for the other half:
+
+```
+tarpit-pro web snippet
+```
+
+Add both to your site. The links are hidden from people (off screen, out of the tab order,
+hidden from screen readers) but present for scrapers. Nobody follows a link they cannot see
+or a path robots.txt forbids, so a request for one is a crawler ignoring the rules. A trap
+path your site turns out to serve is ignored. SEO audit tools that crawl every link are
+recognised and not banned.
+
+### 8.5 Proxies and CDNs
+
+Behind a reverse proxy or CDN the log shows the proxy's address, not the visitor's, and
+banning it would cut off everyone behind it. Edges of the common CDNs (Cloudflare,
+CloudFront, Fastly, Bunny and Sucuri) are built in. Declare your own proxies and load
+balancers in `web.trusted_proxies` (addresses or CIDRs). A public address nobody declared
+that looks like a proxy over several days is reported in `web status` as suspected: its
+bans are withheld until you add it to `web.trusted_proxies`.
+
+If your web server logs the proxy's address, configure it to log the real client (nginx
+`real_ip_header` with `set_real_ip_from`, Apache `mod_remoteip`) so the tripwire can see
+who sent each request.
+
+### 8.6 The maze
+
+With the maze on, a banned address that comes back on TCP 80 or 443 is not dropped but
+redirected to the agent's maze, a slow and endless file server made up for this install.
+Every other port stays dropped. Listings are sent a few bytes a second, which holds a tool
+for minutes per page. The files a scanner hopes for (`.env`, configuration backups) contain
+bait: credentials derived from the requesting address. When those credentials turn up
+later at any decoy port, from any address, the attack record names the address the bait
+was made for (`bait_from`): two addresses, one actor.
+
+```
+sudo tarpit-pro web arm maze
+sudo tarpit-pro web off maze
+```
+
+The maze needs Linux with the nftables backend, or the iptables backend with `ipset`
+installed. It listens on ports 48080 and 48443 by default (`web.maze.http_port`,
+`web.maze.https_port`) and is reached only through the redirect. When ufw or firewalld is
+active the agent opens those two ports there and closes them again when the maze stops.
+The listeners are bound before the redirect goes in, and the redirect is removed whenever
+the maze stops, the agent stops or the service is uninstalled, so a banned address is
+never sent to a port nothing answers on. CDN edges and trusted proxies are never
+redirected. Observe servers and honey collectors never run the maze, because it works by
+changing the firewall.
+
+### 8.7 Keys
+
+All under `web` in `config.yaml`. `web enable`, `arm`, `learn`, `off`, `allow` and `deny`
+write them; the others are set by editing the file. Changes reach a running agent on
+SIGHUP (sent by every `web` command) or within 10 seconds.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `web.enabled` | `false` | Tripwire on; switched on automatically when a log is found |
+| `web.disabled_by_operator` | `false` | Set by `web disable`; stops automatic enabling |
+| `web.logs` | `[]` | Access logs to follow; empty auto-detects |
+| `web.port` | `443` | Target port web detections are recorded under |
+| `web.learn_days` | `7` | After this many days `web status` reminds you to review arming |
+| `web.ready_days`, `web.ready_requests` | `7`, `100` | What 100% confidence means |
+| `web.burst_threshold`, `web.burst_window` | `20`, `60s` | Distinct missing pages from one address that make a burst, and the window |
+| `web.ban_commercial_scanners` | `false` | Ban authorised commercial scanners too |
+| `web.trusted_proxies` | `[]` | Proxies and load balancers never to ban |
+| `web.trap_paths` | generated | The trap paths behind `web snippet` |
+| `web.exceptions`, `web.deny_rules` | `[]` | Written by `web allow` and `web deny` |
+| `web.maze.enabled` | `false` | The maze |
+| `web.maze.http_port`, `web.maze.https_port` | `48080`, `48443` | Maze listeners |
+
+Family levels are not in `config.yaml`; they live in `data/webguard-state.json` with what
+the tripwire has learned.
+
+## 9. Attack data
+
+### 9.1 What is stored locally
 
 Each attack is one row in `data/attacks.db`: ID, time, source address and port, decoy port
 and service, whether the source was banned, session duration and, depending on the tier,
@@ -961,7 +1192,7 @@ indicators and captured files.
 CVE matching is reserved for `pro` and is not active in this edition, because the running
 agent does not load signatures.
 
-### 8.2 Retention and limits
+### 9.2 Retention and limits
 
 The database is cleaned once an hour.
 
@@ -982,16 +1213,16 @@ sudo tarpit-pro attacks export --since 24h -o /var/backups/tarpit-$(date +%F).js
 ```
 
 Captures over 1 MiB, the attack channel (1000 records) and per-session limits are described
-in [11.3](#113-resource-limits).
+in [12.3](#123-resource-limits).
 
-### 8.3 `attacks show`
+### 9.3 `attacks show`
 
 Prints ID, time, source (marked `(unverified source)` for unproven UDP sources), target
 port and service, type, banned, duration, username and password, commands, captured files
 with size and SHA-256 plus the payload size. On tiers that keep payloads it also prints the
 banner sent, the payload as text and as hex.
 
-### 8.4 `attacks export`
+### 9.4 `attacks export`
 
 Allowed on the `local` and `pro` tiers. Reads local storage only.
 
@@ -1010,9 +1241,9 @@ commands, payload_size, payload_hex`. Commands are joined with `; `. Cells begin
 `=`, `+`, `-`, `@`, a tab or a carriage return are prefixed with `'` so attacker strings are
 not run as spreadsheet formulas.
 
-## 9. Running as a service
+## 10. Running as a service
 
-### 9.1 Service managers
+### 10.1 Service managers
 
 | | Linux (systemd) | macOS (launchd) | Windows (SCM) |
 |---|---|---|---|
@@ -1030,7 +1261,7 @@ Because the service managers restart the agent after every exit, an agent that r
 start (for example with no management address whitelisted) is retried until the cause is
 fixed.
 
-### 9.2 Control
+### 10.2 Control
 
 ```
 sudo tarpit-pro service start | stop | restart | status
@@ -1042,7 +1273,7 @@ on macOS `launchctl load -w` / `unload` the plist (the agent's own `stop` unload
 `launchctl stop` would only be undone by `KeepAlive`); on Windows `Start-Service`,
 `Stop-Service` or `sc.exe`.
 
-### 9.3 Logs
+### 10.3 Logs
 
 | Platform | Where |
 |---|---|
@@ -1052,7 +1283,7 @@ on macOS `launchctl load -w` / `unload` the plist (the agent's own `stop` unload
 | Foreground | Your terminal |
 | Any | `logging.file`, if set |
 
-### 9.4 File locations
+### 10.4 File locations
 
 | | Linux | macOS | Windows |
 |---|---|---|---|
@@ -1067,9 +1298,9 @@ on macOS `launchctl load -w` / `unload` the plist (the agent's own `stop` unload
 `install` also creates `/var/lib/tarpit-pro` and `/var/log/tarpit-pro` on Unix; the agent
 keeps its data under the configuration directory.
 
-## 10. Linking, unlinking and upgrades
+## 11. Linking, unlinking and upgrades
 
-### 10.1 Linking a standalone server
+### 11.1 Linking a standalone server
 
 ```
 sudo tarpit-pro activate ABCD-1234-EFGH
@@ -1092,7 +1323,7 @@ the local database (`attacks list --local`) and is not uploaded.
 The tier changes from `local` to the account's tier; on the `free` tier new attacks are
 stored locally without payloads.
 
-### 10.2 Unlinking
+### 11.2 Unlinking
 
 ```
 sudo tarpit-pro deactivate
@@ -1102,11 +1333,11 @@ Credentials are deleted, cloud sync is turned off, the tier becomes `local` and 
 restarts. Trapping, recording and banning continue locally. Remove the server in the
 dashboard to delete it there.
 
-### 10.3 What still goes out when standalone
+### 11.3 What still goes out when standalone
 
-See [11.5](#115-outbound-connections).
+See [12.5](#125-outbound-connections).
 
-### 10.4 Upgrades
+### 11.4 Upgrades
 
 Upgrades always install the **official signed release build** from
 `https://releases.tarpit.pro`, which is the commercial build, not this edition. That
@@ -1122,23 +1353,23 @@ and accept both. To stay on your own build:
 - build without the CA key (see [BUILDING.md](BUILDING.md)). Such a build refuses upgrades
   and every signed platform command. It also does not verify the platform's identity.
 
-## 11. Security notes
+## 12. Security notes
 
-### 11.1 Root
+### 12.1 Root
 
 The agent runs as root (LocalSystem on Windows) because it binds privileged ports and edits
 the firewall. Under systemd it is confined to read-only system directories except the four
 it needs. Its configuration directory is readable by its owner only, and the `secret` file
 is protected only by file permissions.
 
-### 11.2 Nothing an attacker sends is executed
+### 12.2 Nothing an attacker sends is executed
 
 Shell commands are matched against a table of canned outputs, SQL is recorded and answered
 with fixed results, URLs are recorded and never fetched, uploaded files are held as bytes
 and never written anywhere executable or opened. The emulators make no outbound
 connections. A parser failure on hostile input ends only that session.
 
-### 11.3 Resource limits
+### 12.3 Resource limits
 
 | Limit | Value |
 |---|---|
@@ -1154,7 +1385,7 @@ connections. A parser failure on hostile input ends only that session.
 
 UDP replies are bounded so a decoy cannot amplify traffic toward a forged address.
 
-### 11.4 Platform link
+### 12.4 Platform link
 
 All platform traffic is TLS (HTTPS or WSS); other schemes are refused. Every receiver must
 answer a fresh signed challenge before the stream is used. Every state-changing command
@@ -1169,7 +1400,7 @@ identity.
 At start the agent checks its own release signature. An unsigned source build starts with
 a warning; a signed binary that fails verification is refused as tampered.
 
-### 11.5 Outbound connections
+### 12.5 Outbound connections
 
 Standalone, the agent sends nothing about attacks, bans or the host to TarPit.pro. It still
 makes these requests at every start:
@@ -1182,13 +1413,17 @@ makes these requests at every start:
 `upgrade` contacts `api.tarpit.pro` and `releases.tarpit.pro` when you run it. `init
 --code` and `activate` contact the regional receivers.
 
+With the web tripwire on, a request that claims to come from a search engine crawler is
+checked with a reverse and a forward DNS lookup through the system resolver.
+
 Linked, the agent sends registration details, heartbeats, attack records, payload files
-(paid tiers), ban reports, command results and, on request, firewall status. What each tier
+(paid tiers), ban reports, command results, the web tripwire's status and, on request,
+firewall status. What each tier
 sends is described in [ARCHITECTURE.md](ARCHITECTURE.md).
 
-## 12. Troubleshooting
+## 13. Troubleshooting
 
-### 12.1 `Error: no management address is whitelisted`
+### 13.1 `Error: no management address is whitelisted`
 
 The server is standalone and its local whitelist holds no non-loopback entry. Add the addresses you manage the server
 from and start again:
@@ -1202,26 +1437,26 @@ The message shows `You are connected from <ip>` when it can tell. Dashboard whit
 entries do not satisfy the requirement. If you removed your last entry, the next restart or
 reboot fails the same way. To run without banning instead, use observe mode.
 
-### 12.2 Port already in use
+### 13.2 Port already in use
 
 `Warning: Failed to listen on port 22: listen tcp4 0.0.0.0:22: bind: address already in
 use` means a real service holds the port. That is expected and harmless; to silence it,
 `sudo tarpit-pro ports remove 22`. Check the whole profile with `sudo tarpit-pro ports scan`.
 If no port binds at all, the agent exits with `failed to start any listeners`.
 
-### 12.3 Permission denied on low ports
+### 13.3 Permission denied on low ports
 
 `bind: permission denied` on ports below 1024 means the agent is not running as root (for
 example `start --no-root`). Run it with `sudo` or through the service.
 
-### 12.4 Firewall backend not found
+### 13.4 Firewall backend not found
 
 `iptables not found. TarPit.pro requires iptables (or nftables) to ban attackers.` Install
 one (`apt-get install nftables` or `iptables`, `dnf install nftables`, `apk add iptables`)
 and start again. `start` runs this check on Linux when running as root, `init --code` before
 registering.
 
-### 12.5 Locked out of SSH
+### 13.5 Locked out of SSH
 
 The agent never bans whitelisted addresses, so prevention is the whitelist. If you are
 banned anyway, from another whitelisted address or the provider's console:
@@ -1254,7 +1489,7 @@ Get-NetFirewallRule -DisplayName "TarPitPro-Block-*" | Remove-NetFirewallRule
 Bans in `data/bans.json` are restored at the next start; whitelist the address before
 starting again, or the restore puts the ban back.
 
-### 12.6 Nothing appears in `attacks list`
+### 13.6 Nothing appears in `attacks list`
 
 - Connections from whitelisted sources, including 127.0.0.1 and ::1, are not recorded.
   Testing from the server itself or from your whitelisted desk shows nothing. Test from a
@@ -1269,7 +1504,7 @@ starting again, or the restore puts the ban back.
 - On a linked paid tier `attacks list` shows the platform's view; use `--local` for this
   server's database.
 
-### 12.7 macOS: bans do not take effect
+### 13.7 macOS: bans do not take effect
 
 pf evaluates an anchor only when the main ruleset references it, and the stock
 `/etc/pf.conf` does not reference `tarpit-pro`. Add the anchor to `/etc/pf.conf` and make
@@ -1287,7 +1522,7 @@ sudo pfctl -e
 The agent writes and loads `/etc/pf.anchors/tarpit-pro` itself. `bans list` shows the table
 contents even when pf is not enforcing them.
 
-### 12.8 fail2ban backend
+### 13.8 fail2ban backend
 
 `ban.backend: fail2ban` is not functional in this edition. The agent does not create the
 jail or write its ban log; it only calls `fail2ban-client set tarpit-pro banip <ip>` and
@@ -1295,30 +1530,30 @@ ignores a failure, so bans silently do nothing unless a jail named `tarpit-pro` 
 exists, and that jail's `bantime` decides the duration. Remove `ban.backend` (or set
 `nftables` or `iptables`) and restart.
 
-### 12.9 Windows PowerShell and TLS 1.2
+### 13.9 Windows PowerShell and TLS 1.2
 
 Windows PowerShell 5.1 and older do not use TLS 1.2 by default, so `irm
 https://get.tarpit.pro/install.ps1` fails. Run
 `[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12` in the
 same session first, as in [3.3](#33-official-signed-release).
 
-### 12.10 Windows service does not start
+### 13.10 Windows service does not start
 
 Check `%ProgramData%\tarpit-pro\logs\tarpit-pro.log` and the Event Log source `tarpit-pro`.
 `install`, `uninstall` and `service` need an elevated PowerShell. `tarpit-pro logs` is not
 available on Windows.
 
-### 12.11 `TarPit.pro not initialized`
+### 13.11 `TarPit.pro not initialized`
 
 The server has neither a secret nor a standalone configuration. Run `sudo tarpit-pro init --local` (or `activate <code>`).
 
-### 12.12 Linked server stops with an authentication error
+### 13.12 Linked server stops with an authentication error
 
 A 401 at start means the stored secret is no longer valid (the server was removed or the
 credential revoked). Re-run `sudo tarpit-pro init --code <new code>`, or
 `sudo tarpit-pro deactivate` to continue standalone.
 
-## 13. Uninstall
+## 14. Uninstall
 
 1. On a linked server, `sudo tarpit-pro deactivate`, then remove the server in the
    dashboard.
@@ -1328,6 +1563,9 @@ credential revoked). Re-run `sudo tarpit-pro init --code <new code>`, or
    sudo tarpit-pro uninstall            # Linux, macOS
    .\tarpit-pro.exe uninstall           # Windows, elevated
    ```
+
+   On Linux this also removes the web maze's firewall redirect and the maze ports it
+   opened in ufw.
 
 3. Remove the firewall state:
 
@@ -1345,7 +1583,11 @@ credential revoked). Re-run `sudo tarpit-pro init --code <new code>`, or
    ```
 
    Servers that had firewall rules from the dashboard also have an iptables chain
-   `TARPIT-PRO-FW`; remove it the same way. Remove the `anchor "tarpit-pro"` line from
+   `TARPIT-PRO-FW`; remove it the same way. On iptables with the maze on, `uninstall`
+   already removed the nat chain `TARPIT-PRO-MAZE` and the ipsets `tarpit-pro-maze4`,
+   `tarpit-pro-maze6`, `tarpit-pro-mazex4` and `tarpit-pro-mazex6`; if the service was
+   removed another way, delete them the same way (`iptables -t nat`, then
+   `ipset destroy`). Remove the `anchor "tarpit-pro"` line from
    `/etc/pf.conf` if you added it.
 
 4. Remove the files (this deletes the attack history; export it first if needed):
@@ -1356,7 +1598,7 @@ credential revoked). Re-run `sudo tarpit-pro init --code <new code>`, or
 
    On Windows delete `%ProgramData%\tarpit-pro` and `%ProgramFiles%\TarPit.pro`.
 
-## 14. FAQ
+## 15. FAQ
 
 **Do I need an account?**
 No. `init --local` runs the agent fully standalone. An account adds bans across all your servers, the
@@ -1367,7 +1609,7 @@ No. A port in use fails to bind and is skipped. Watch for services that listen o
 address family or start after the agent ([6.3](#63-conflicts-with-real-services)).
 
 **Why does it refuse to start?**
-Most often no management address is whitelisted ([12.1](#121-error-no-management-address-is-whitelisted)).
+Most often no management address is whitelisted ([13.1](#131-error-no-management-address-is-whitelisted)).
 
 **Can I run it without banning anything?**
 Yes, observe mode ([7.8](#78-observe-mode)). It is also exempt from the whitelist
@@ -1380,11 +1622,13 @@ requirement.
 On a standalone server 90 days and at most 100,000 attacks. Export to keep more.
 
 **Does it inspect traffic to my real services?**
-No. It only sees connections to its own decoy ports.
+No. It only sees connections to its own decoy ports. The web tripwire reads your web
+server's access log, the same lines you can read, and never the traffic itself; a request
+it flags is stored with its log line ([8](#8-web-tripwire)).
 
 **Will `upgrade` keep my source build?**
 No. It installs the official release build. Rebuild from source instead
-([10.4](#104-upgrades)).
+([11.4](#114-upgrades)).
 
 **Does it need IPv6?**
 No. Each port binds IPv4 and IPv6 separately and works with either.

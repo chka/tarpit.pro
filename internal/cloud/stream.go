@@ -811,6 +811,31 @@ func (s *StreamClient) SendBan(ip, reason, duration string, port int, service st
 	return s.conn.WriteJSON(msg)
 }
 
+// SendWebStatus reports the web tripwire's state; data is the status object
+// itself. The platform rate limits these, so callers coalesce.
+func (s *StreamClient) SendWebStatus(status interface{}) error {
+	return s.SendWebMessage("web_status", status)
+}
+
+// SendWebMessage sends one of the web tripwire's messages: web_status,
+// web_preview (a deny rule's blast radius) or web_unbans (addresses a deny
+// rule's removal or pause lifted, for the fleet to lift too).
+func (s *StreamClient) SendWebMessage(typ string, payload interface{}) error {
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.connected || s.conn == nil {
+		return fmt.Errorf("not connected")
+	}
+	msg := WSMessage{Type: typ, Data: data}
+	jsonBytes, _ := json.Marshal(msg)
+	debugLog(">>> SEND: %s", string(jsonBytes))
+	return s.conn.WriteJSON(msg)
+}
+
 // SendFirewallStatusPush pushes the current firewall status to the platform
 // This is called after unban/clear_all_bans to update the dashboard immediately
 func (s *StreamClient) SendFirewallStatusPush(status map[string]interface{}) error {

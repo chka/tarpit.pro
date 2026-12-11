@@ -165,6 +165,45 @@
 // bans a source that floods it, and those bans are tagged with FloodReason
 // so ClearAllButFloods and RestoreBans can keep them while dropping the rest.
 //
+// # Web tripwire bans
+//
+// A web tripwire family at the local level bans for 24 hours under a reason
+// starting with LocalWebReasonPrefix. Such a ban is a day's probation, so a
+// longer ban arriving for the same address (a fleet ban, a detection at the
+// everywhere level) replaces it instead of being lost to it; every other
+// existing ban keeps its expiry. Bans from an operator's deny rule carry the
+// reason deny:<id>, and UnbanIfReason lifts a ban only when it still has
+// exactly that reason and is not permanent, so removing a rule never lifts a
+// ban something else made.
+//
+// # The web maze redirect
+//
+// EnableMaze makes banned addresses that connect to TCP 80 or 443 reach the
+// agent's maze listeners (package webguard/maze) instead of being dropped;
+// every other port stays dropped. It is supported on Linux by the nftables
+// and iptables backends only, and other backends return ErrMazeUnsupported.
+//
+// nftables adds a nat prerouting chain "maze" to the agent's table that
+// redirects members of the ban sets, plus an accept for that redirected
+// traffic at the top of the input chain, ahead of the drop. Set membership
+// drives it, so bans, unbans and native expiry need no extra work.
+//
+// iptables needs ipset: two hash:ip sets (tarpit-pro-maze4 and
+// tarpit-pro-maze6) mirror the banned addresses, a chain TARPIT-PRO-MAZE in
+// the nat table redirects their members, and an accept for the redirected
+// ports sits at the top of TARPIT-PRO. Ban and Unban update the sets. Without
+// ipset the maze is unsupported, because one nat rule per address would be
+// evaluated linearly and cost a process per ban.
+//
+// Sources in SetMazeExempt (CDN edges and proxies) are never redirected; the
+// exemption sets are replaced atomically, so an exempt address is never
+// redirected while the list reloads. When ufw or firewalld is active, the
+// maze ports are opened there too and closed again by DisableMaze, which
+// removes only the openings the agent made. DisableMaze also removes what an
+// earlier run left, including one made by the other backend.
+// `tarpit-pro uninstall` calls DisableMaze, because with no agent left a
+// redirect would send banned addresses to a port nothing answers on.
+//
 // # Concurrency
 //
 // Manager.mu serialises ban, unban and expiry so that a ban and an unban for
@@ -174,5 +213,6 @@
 // own Manager in a separate process with no data directory: it changes the
 // firewall directly but never writes bans.json, which belongs to the agent.
 // The agent learns about CLI unbans through a queue file handled outside
-// this package.
+// this package. Maze enable and disable are serialised by mazeMu instead of
+// mu, so the slow ufw and firewalld calls never hold up bans.
 package ban

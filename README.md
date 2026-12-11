@@ -28,6 +28,7 @@ A firewall drops that first packet and forgets it. This agent uses it.
 | Banner fallback | A believable banner and a tarpit delay on every other configured port |
 | Detection | Attack classification, captured credentials, commands and uploaded files, CVE signature lookup (`tarpit-pro cve`) |
 | Banning | nftables or iptables on Linux, Windows Firewall, pf on macOS, with whitelists and expiry |
+| Web tripwire | Reads nginx and Apache access logs and bans requests no visitor makes (`.env`, `.git`, exploits, webshells, scanners, trap links), family by family after a learning period; a slow bait maze for banned addresses that return on 80 and 443 |
 | Local storage | Attack history in SQLite (pure Go, no C toolchain needed) |
 | Service install | systemd, launchd and the Windows Service Control Manager |
 | Cloud link | The optional, signed connection to the TarPit.pro platform for dashboards and fleet bans |
@@ -118,6 +119,7 @@ tarpit-pro bans list              # current bans
 tarpit-pro bans unban 203.0.113.7 # lift a ban
 tarpit-pro whitelist add 198.51.100.0/24
 tarpit-pro attacks list -n 50     # recent attacks
+tarpit-pro web status             # web tripwire: families, confidence, detections
 tarpit-pro logs                   # agent log
 tarpit-pro start --observe        # record everything, never touch this server's firewall
 ```
@@ -132,7 +134,9 @@ internal/agent/        lifecycle: listeners, attack pipeline, bans, sync, shutdo
 internal/honeypot/     listeners, routing to emulators, banners, tarpit, classification, CVEs
 internal/service/      protocol emulators and their registry
 internal/service/shell the command recorder behind SSH, Telnet and ADB
-internal/ban/          firewall backends, ban cache, expiry, protected addresses
+internal/ban/          firewall backends, ban cache, expiry, protected addresses, maze redirect
+internal/webguard/     the web tripwire: access log rules, learning, exceptions, deny rules
+internal/webguard/maze the slow bait site banned addresses are redirected to
 internal/firewall/     global firewall rules and imports
 internal/whitelist/    local and platform whitelists
 internal/storage/      local SQLite attack store and sync state

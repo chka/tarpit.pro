@@ -7,6 +7,7 @@ import (
 	"net"
 	"os/exec"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -28,6 +29,11 @@ type IptablesBackend struct {
 	iptablesCmd  string // "iptables" or "iptables-legacy"
 	ip6tablesCmd string // "ip6tables" or "ip6tables-legacy"
 	initialized  map[string]bool
+	// Maze redirect ports, and the binaries (families) it is active for.
+	mazeHTTP, mazeHTTPS int
+	mazeOn              map[string]bool
+	mazeNoIpset         sync.Once
+	mazeExempt          mazeExemptList
 }
 
 // NewIptablesBackend creates an iptables backend. Modern distributions ship
@@ -111,6 +117,7 @@ func (i *IptablesBackend) Ban(ip string, duration time.Duration, reason string) 
 	if rules, err := i.listRules(bin); err == nil {
 		for _, r := range rules {
 			if parsed.Equal(r) {
+				i.mazeOnBan(bin, parsed)
 				return nil
 			}
 		}
@@ -121,6 +128,7 @@ func (i *IptablesBackend) Ban(ip string, duration time.Duration, reason string) 
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("failed to ban IP %s: %w", ip, err)
 	}
+	i.mazeOnBan(bin, parsed)
 
 	return nil
 }
@@ -136,6 +144,7 @@ func (i *IptablesBackend) Unban(ip string) error {
 		return fmt.Errorf("invalid IP address: %s", ip)
 	}
 	bin := i.cmdFor(parsed)
+	i.mazeOnUnban(bin, parsed)
 
 	const maxAttempts = 10
 	removed := 0
@@ -265,10 +274,12 @@ func parseHostSource(s string) net.IP {
 // does not block a later one.
 func (i *IptablesBackend) Cleanup() error {
 	for _, bin := range []string{i.iptablesCmd, i.ip6tablesCmd} {
+		i.removeMazeChain(bin)
 		exec.Command(bin, "-D", "INPUT", "-j", chainName).Run()
 		exec.Command(bin, "-F", chainName).Run()
 		exec.Command(bin, "-X", chainName).Run()
 	}
+	i.destroyMazeSets()
 	return nil
 }
 

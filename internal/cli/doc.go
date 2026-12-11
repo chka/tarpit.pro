@@ -77,6 +77,20 @@
 //	│   ├── list [-s <severity>] [-n <limit>]
 //	│   ├── update                            paid tiers
 //	│   └── status
+//	├── web                                   Pro and standalone
+//	│   ├── enable [--log <path>]... [--learn-days <n>] [--maze]
+//	│   ├── disable
+//	│   ├── status
+//	│   ├── arm <family|all> [--level local|everywhere] [--force]
+//	│   ├── learn <family|all> [--reset]
+//	│   ├── off <family|all>
+//	│   ├── snippet
+//	│   ├── allow <path> [--prefix] [--family <f>] [--status <code>] [--note <text>]
+//	│   ├── exceptions
+//	│   ├── unallow <id>
+//	│   ├── deny <path> [--prefix] [--status <code>] [--note <text>]
+//	│   ├── denies
+//	│   └── undeny <id>
 //	├── ai                                    Pro tier
 //	│   ├── status
 //	│   ├── recommend
@@ -158,11 +172,13 @@
 //     whitelist.json. "bans unban" removes the firewall rule itself and then
 //     appends the address to unban-requests, because the agent also holds
 //     the ban in the cache it saves and would restore the rule at its next
-//     start unless told to forget it.
+//     start unless told to forget it. "web" commands save the web section
+//     of config.yaml, or for family levels the tripwire's state file in the
+//     data directory.
 //  3. On Linux and macOS the command then sends SIGHUP to the PID in the PID
 //     file (signalAgentReload in reload.go). The agent's SIGHUP handler
 //     re-reads whitelist.json, lifts any ban that now matches the whitelist,
-//     and drains unban-requests. On Linux the PID is first checked against
+//     drains unban-requests and re-reads the web tripwire settings. On Linux the PID is first checked against
 //     /proc/<pid>/exe, so a stale PID file that now names an unrelated
 //     process never receives the signal.
 //  4. Independently of signals the agent polls both files every ten

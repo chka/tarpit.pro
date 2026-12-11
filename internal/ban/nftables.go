@@ -26,6 +26,8 @@ const (
 // directly, which keeps the agent free of cgo and of a netlink dependency.
 type NftablesBackend struct {
 	initialized bool
+	mazeActive  bool
+	mazeExempt  mazeExemptList
 }
 
 // NewNftablesBackend creates a new nftables backend

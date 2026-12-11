@@ -24,7 +24,7 @@ import (
 // source rather than being injected at link time so that every build of a
 // given commit, signed or not, reports the same version. It is raised with
 // every change to the agent.
-var Version = "1.107"
+var Version = "1.108"
 
 var startCmd = &cobra.Command{
 	Use:   "start",
@@ -319,7 +319,7 @@ func runWithAgent(ctx context.Context, cfg *config.Config, tok *token.Token) err
 		return fmt.Errorf("failed to create agent: %w", err)
 	}
 
-	// `whitelist` and `bans unban` send SIGHUP so the running agent applies them.
+	// `whitelist`, `bans unban` and `web` send SIGHUP so the running agent applies them.
 	hup := make(chan os.Signal, 1)
 	signal.Notify(hup, syscall.SIGHUP)
 	defer signal.Stop(hup)
@@ -331,6 +331,7 @@ func runWithAgent(ctx context.Context, cfg *config.Config, tok *token.Token) err
 			case <-hup:
 				ag.ReloadWhitelist()
 				ag.ApplyUnbanRequests()
+				ag.ReloadWeb()
 			}
 		}
 	}()

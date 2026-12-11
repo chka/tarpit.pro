@@ -119,6 +119,8 @@ func (s *SQLiteStore) migrate() error {
 		"file_data":         "BLOB",
 		"payload_total":     "INTEGER",
 		"source_unverified": "INTEGER DEFAULT 0",
+		// links an address that reused maze bait to the one the bait was made for
+		"bait_from": "TEXT",
 	})
 }
 
@@ -214,8 +216,8 @@ func (s *SQLiteStore) SaveAttack(attack *honeypot.Attack) error {
 			id, timestamp, source_ip, source_port, target_port, service,
 			attack_type, payload_hex, payload_ascii, payload_size,
 			credentials, commands, exploits, banner_sent, duration, was_banned, synced,
-			files, file_data, payload_total, source_unverified
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)
+			files, file_data, payload_total, source_unverified, bait_from
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO NOTHING
 	`,
 		attack.ID, attack.Timestamp, attack.SourceIP, attack.SourcePort,
@@ -223,7 +225,7 @@ func (s *SQLiteStore) SaveAttack(attack *honeypot.Attack) error {
 		attack.PayloadHex, attack.PayloadASCII, attack.PayloadSize,
 		credentialsJSON, commandsJSON, exploitsJSON,
 		attack.BannerSent, attack.Duration, boolToInt(attack.WasBanned),
-		filesJSON, fileDataJSON, attack.PayloadTotal, boolToInt(attack.SourceUnverified),
+		filesJSON, fileDataJSON, attack.PayloadTotal, boolToInt(attack.SourceUnverified), attack.BaitFrom,
 	)
 
 	return err
@@ -238,7 +240,7 @@ func (s *SQLiteStore) GetRecentAttacks(limit int) ([]*honeypot.Attack, error) {
 		SELECT id, timestamp, source_ip, source_port, target_port, service,
 		       attack_type, payload_hex, payload_ascii, payload_size,
 		       credentials, commands, exploits, banner_sent, duration, was_banned,
-		       files, file_data, payload_total, source_unverified
+		       files, file_data, payload_total, source_unverified, bait_from
 		FROM attacks
 		ORDER BY timestamp DESC
 		LIMIT ?
@@ -281,7 +283,7 @@ func (s *SQLiteStore) GetAttack(id string) (*honeypot.Attack, error) {
 		SELECT id, timestamp, source_ip, source_port, target_port, service,
 		       attack_type, payload_hex, payload_ascii, payload_size,
 		       credentials, commands, exploits, banner_sent, duration, was_banned,
-		       files, file_data, payload_total, source_unverified
+		       files, file_data, payload_total, source_unverified, bait_from
 		FROM attacks
 		WHERE id = ? OR substr(id, 1, ?) = ?
 		ORDER BY (id = ?) DESC
@@ -326,7 +328,7 @@ func (s *SQLiteStore) GetAttacksSince(since time.Time, limit int) ([]*honeypot.A
 		SELECT id, timestamp, source_ip, source_port, target_port, service,
 		       attack_type, payload_hex, payload_ascii, payload_size,
 		       credentials, commands, exploits, banner_sent, duration, was_banned,
-		       files, file_data, payload_total, source_unverified
+		       files, file_data, payload_total, source_unverified, bait_from
 		FROM attacks
 		WHERE timestamp >= ?
 		ORDER BY timestamp DESC
@@ -358,7 +360,7 @@ func (s *SQLiteStore) GetUnsyncedAttacks(limit int) ([]*honeypot.Attack, error) 
 		SELECT id, timestamp, source_ip, source_port, target_port, service,
 		       attack_type, payload_hex, payload_ascii, payload_size,
 		       credentials, commands, exploits, banner_sent, duration, was_banned,
-		       files, file_data, payload_total, source_unverified
+		       files, file_data, payload_total, source_unverified, bait_from
 		FROM attacks
 		WHERE synced = 0
 		ORDER BY timestamp ASC
@@ -597,6 +599,7 @@ func scanAttack(rows *sql.Rows) (*honeypot.Attack, error) {
 		fileDataJSON    []byte
 		payloadTotal    sql.NullInt64
 		unverified      sql.NullInt64
+		baitFrom        sql.NullString
 	)
 
 	err := rows.Scan(
@@ -605,7 +608,7 @@ func scanAttack(rows *sql.Rows) (*honeypot.Attack, error) {
 		&attack.PayloadHex, &attack.PayloadASCII, &payloadSize,
 		&credentialsJSON, &commandsJSON, &exploitsJSON,
 		&bannerSent, &duration, &wasBanned,
-		&filesJSON, &fileDataJSON, &payloadTotal, &unverified,
+		&filesJSON, &fileDataJSON, &payloadTotal, &unverified, &baitFrom,
 	)
 	if err != nil {
 		return nil, err
@@ -626,6 +629,7 @@ func scanAttack(rows *sql.Rows) (*honeypot.Attack, error) {
 	attack.WasBanned = wasBanned == 1
 	attack.PayloadTotal = payloadTotal.Int64
 	attack.SourceUnverified = unverified.Int64 == 1
+	attack.BaitFrom = baitFrom.String
 	if filesJSON.Valid && filesJSON.String != "" {
 		json.Unmarshal([]byte(filesJSON.String), &attack.Files)
 	}

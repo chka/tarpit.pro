@@ -36,6 +36,13 @@ type Manager struct {
 	allowlist    func(ip string) bool
 	bansDisabled bool
 	mu           sync.RWMutex
+
+	mazeUnsupported sync.Once
+	// mazeMu serialises maze enable/disable without holding mu through the
+	// slow ufw and firewalld calls, which would stall bans.
+	mazeMu     sync.Mutex
+	mazeOpened mazeHostPorts
+	mazeExempt mazeExemptList
 }
 
 // SetBansDisabled turns every ban path into a no-op, including fleet bans and
@@ -69,6 +76,12 @@ type Backend interface {
 // NewManager creates a new ban manager with default backend for the OS
 func NewManager(duration time.Duration) *Manager {
 	return NewManagerWithBackend(duration, "")
+}
+
+// NewManagerOn runs a manager on the given backend, for callers that test
+// what they ban without touching a real firewall.
+func NewManagerOn(duration time.Duration, b Backend, dataDir string) *Manager {
+	return &Manager{cache: NewCacheWithPath(dataDir), duration: duration, backend: b}
 }
 
 // NewManagerWithBackend creates a new ban manager with a specific backend
@@ -347,6 +360,10 @@ func (m *Manager) UnbanMatching(match func(ip string) bool) int {
 	return lifted
 }
 
+// IsProtected reports whether ip may never be banned, so a caller can say
+// why a requested ban did nothing.
+func (m *Manager) IsProtected(ip string) bool { return m.isProtected(ip) }
+
 // isProtected reports whether ip must never be banned: loopback,
 // TarPit.pro infrastructure or the operator's whitelist. The allowlist
 // function is copied out under the read lock and called without it, so a
@@ -390,6 +407,40 @@ const FloodReason = "TarPit.pro collector flood"
 
 func isFlood(reason string) bool { return strings.HasPrefix(reason, FloodReason) }
 
+// LocalWebReasonPrefix starts the reason of a web tripwire local ban.
+const LocalWebReasonPrefix = "TarPit.pro web tripwire (local)"
+
+// BannedFor returns the reason ip is banned for, if it is.
+func (m *Manager) BannedFor(ip string) (string, bool) {
+	ip, err := NormalizeBanIP(ip)
+	if err != nil {
+		return "", false
+	}
+	e, ok := m.cache.GetEntry(ip)
+	return e.Reason, ok
+}
+
+// UnbanIfReason lifts ip's ban only when it is banned for exactly reason
+// and not permanently: a deny rule's undo must never lift a ban something
+// else put there. It reports whether it lifted one.
+func (m *Manager) UnbanIfReason(ip, reason string) (bool, error) {
+	ip, err := NormalizeBanIP(ip)
+	if err != nil {
+		return false, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	e, ok := m.cache.GetEntry(ip)
+	if !ok || e.Reason != reason || e.ExpiresAt.Sub(e.BannedAt) >= DurationPermanent {
+		return false, nil
+	}
+	if err := m.backend.Unban(ip); err != nil {
+		return false, err
+	}
+	m.cache.Remove(ip)
+	return true, nil
+}
+
 // BanFlood bans a source that floods a collector even though collector bans
 // are otherwise off: the collector stays open to everyone else.
 func (m *Manager) BanFlood(ip string, duration time.Duration, reason string) error {
@@ -422,9 +473,17 @@ func (m *Manager) ban(ip string, duration time.Duration, reason string, flood bo
 
 	// An existing ban keeps its original expiry: a repeat offence does not
 	// extend it, and the backend is spared a call that would duplicate the
-	// rule on iptables or Windows.
-	if m.cache.IsBanned(ip) {
-		return nil
+	// rule on iptables or Windows. A web tripwire local ban is a day's
+	// probation: a longer ban arriving for the same address (a fleet ban, an
+	// everywhere detection) replaces it instead of being lost to it.
+	if e, ok := m.cache.GetEntry(ip); ok {
+		if !strings.HasPrefix(e.Reason, LocalWebReasonPrefix) || !time.Now().Add(duration).After(e.ExpiresAt) {
+			return nil
+		}
+		if err := m.backend.Unban(ip); err != nil {
+			return err
+		}
+		m.cache.Remove(ip)
 	}
 
 	// Ban via backend

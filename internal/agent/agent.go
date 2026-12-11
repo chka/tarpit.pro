@@ -27,6 +27,7 @@ import (
 	"github.com/tarpit-pro/tarpit-agent/internal/testgen"
 	"github.com/tarpit-pro/tarpit-agent/internal/token"
 	"github.com/tarpit-pro/tarpit-agent/internal/upgrade"
+	"github.com/tarpit-pro/tarpit-agent/internal/webguard"
 	"github.com/tarpit-pro/tarpit-agent/internal/whitelist"
 )
 
@@ -79,6 +80,9 @@ type Agent struct {
 
 	// firewallRules replaces the platform fetch in tests.
 	firewallRules func(ctx context.Context, serverID string) ([]cloud.FirewallRule, error)
+
+	dataDir string
+	web     webRuntime
 }
 
 // Config holds agent configuration
@@ -104,7 +108,9 @@ func New(cfg Config) (*Agent, error) {
 
 		offline:     cfg.Offline,
 		restartSelf: cfg.RestartSelf,
+		dataDir:     cfg.DataDir,
 	}
+	a.web.kick = make(chan struct{}, 1)
 
 	// Detect IP addresses for heartbeats (non-fatal if it fails). DetectIPs
 	// also asks public echo services for the public address, and returns no
@@ -223,6 +229,7 @@ func New(cfg Config) (*Agent, error) {
 		if a.token.Tier == "pro" {
 			a.fetchAndApplyBanners(ctx)
 		}
+		a.kickWebStatus()
 	})
 
 	// Initialize protected IPs (TarPit.pro infrastructure that should never be banned)
@@ -407,6 +414,8 @@ func (a *Agent) Start(ctx context.Context) error {
 
 	go a.localWhitelistLoop(ctx)
 
+	a.startWeb(ctx)
+
 	// Start honeypot listeners. The decoy ports open last, once bans,
 	// whitelists and firewall rules are in place.
 	return a.honeypot.Start(ctx)
@@ -451,6 +460,7 @@ func (a *Agent) buildHoneypot() {
 // its database. Storage goes last so attacks from the final sessions are
 // included.
 func (a *Agent) Stop() error {
+	a.stopWeb()
 	if a.honeypot != nil {
 		a.honeypot.Stop()
 	}
@@ -632,11 +642,19 @@ func (a *Agent) handleAttack(attack *honeypot.Attack) {
 		return
 	}
 
+	a.linkBait(attack)
+
 	// Producers set WasBanned=false only for a source they cannot prove (a
 	// datagram that never answered our challenge): record it, ban nothing.
 	bannable := attack.WasBanned
 	if a.noLocalBans() {
 		attack.WasBanned = false
+	}
+
+	// A deny rule's ban is checked before the attack is stored, so the
+	// record says whether it really banned.
+	if attack.DenyRule != "" && bannable && !a.noLocalBans() && a.denyRefusal(attack) != "" {
+		bannable, attack.WasBanned = false, false
 	}
 
 	// Save and sync to cloud.
@@ -660,6 +678,26 @@ func (a *Agent) handleAttack(attack *honeypot.Attack) {
 	}
 
 	if !bannable {
+		return
+	}
+
+	if attack.DenyRule != "" {
+		a.denyBan(attack)
+		return
+	}
+
+	// A web family at the local level bans here for a fixed day and tells
+	// nobody: probation before the operator lets it ban fleet-wide.
+	if strings.HasPrefix(attack.AttackType, webguard.LocalPrefix) {
+		if a.noLocalBans() {
+			return
+		}
+		reason := ban.LocalWebReasonPrefix + " - " + strings.TrimPrefix(attack.AttackType, webguard.LocalPrefix)
+		if err := a.banManager.BanWithDuration(attack.SourceIP, webguard.LocalBanFor, reason); err != nil {
+			log.Printf("Failed to ban %s locally: %v", attack.SourceIP, err)
+		} else {
+			atomic.AddInt64(&a.totalBans, 1)
+		}
 		return
 	}
 
@@ -815,18 +853,9 @@ func (a *Agent) sendHeartbeat(ctx context.Context) {
 	}
 
 	// Update tier if changed
-	if resp != nil && resp.Tier != "" && resp.Tier != a.token.Tier {
-		log.Printf("Tier changed: %s -> %s", a.token.Tier, resp.Tier)
-		a.token.Tier = resp.Tier
-		// Update config file
-		a.cfg.License.Tier = resp.Tier
-		if err := config.Save(a.cfg); err != nil {
-			log.Printf("Failed to save config with new tier: %v", err)
-		}
-		// Update stream client so attack payloads are sent correctly
-		if a.streamClient != nil {
-			a.streamClient.SetTier(resp.Tier)
-		}
+	if resp != nil && resp.Tier != "" && resp.Tier != a.currentTier() {
+		log.Printf("Tier changed: %s -> %s", a.currentTier(), resp.Tier)
+		a.setTier(resp.Tier)
 	}
 }
 
@@ -911,17 +940,13 @@ func (a *Agent) onConfigUpdate(cfg map[string]interface{}) {
 	log.Printf("Received config update: %v", cfg)
 
 	// Handle tier update
-	if tier, ok := cfg["tier"].(string); ok && tier != "" && tier != a.token.Tier {
-		log.Printf("Tier changed: %s -> %s", a.token.Tier, tier)
-		a.token.Tier = tier
-		a.cfg.License.Tier = tier
-		if err := config.Save(a.cfg); err != nil {
-			log.Printf("Failed to save config with new tier: %v", err)
-		}
-		// Update stream client so attack payloads are sent correctly
-		if a.streamClient != nil {
-			a.streamClient.SetTier(tier)
-		}
+	if tier, ok := cfg["tier"].(string); ok && tier != "" && tier != a.currentTier() {
+		log.Printf("Tier changed: %s -> %s", a.currentTier(), tier)
+		a.setTier(tier)
+	}
+
+	if web, ok := cfg["web"]; ok {
+		a.onWebConfigUpdate(web)
 	}
 
 	// Handle tarpit delay update (seconds as float64 from JSON)

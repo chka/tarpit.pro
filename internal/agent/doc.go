@@ -52,7 +52,8 @@
 //   - threat feed sync every 6 hours;
 //   - re-resolving receiver host names for the whitelist every hour;
 //   - polling the local whitelist and unban queue every 10 seconds;
-//   - the primary receiver recovery probe every 5 minutes.
+//   - the primary receiver recovery probe every 5 minutes;
+//   - the web tripwire and its maze, when enabled (see below).
 //
 // Finally it opens the decoy ports and blocks until the context ends.
 //
@@ -63,6 +64,9 @@
 //
 //  1. Whitelisted sources are dropped entirely, including any payload files
 //     the session spilled to disk. They are not stored or reported.
+//     Credentials and payloads are then checked against the bait the web
+//     maze handed out; a match records the address the bait was made for
+//     in BaitFrom.
 //  2. The attack is written to local storage and, if the stream is up, sent
 //     at once. It stays marked unsynced until the platform acknowledges it.
 //  3. Spilled payload files are queued for upload. The queue is a bounded
@@ -73,6 +77,13 @@
 //     spoofed address would let an attacker block anyone). In normal mode the
 //     ban manager adds a firewall rule and the ban is reported over the stream
 //     so the platform can propagate it to the rest of the fleet.
+//
+// Web tripwire detections take two other routes at step 4. One matched by an
+// operator's deny rule is banned under the reason deny:<id>, after a check
+// that the rule still exists and is not paused, which happens before the
+// attack is stored so the record says whether it really banned. One from a
+// family at the local level is banned on this server for 24 hours and not
+// reported. Everything else bans as above.
 //
 // Two operating modes change step 4. An observe server never touches its own
 // firewall but still reports, so the attacker is banned on the customer's
@@ -91,7 +102,8 @@
 // remove the ban from the cache it saves, which would otherwise restore the
 // rule at the next start. On Unix the CLI then sends SIGHUP, and the start
 // command reacts by calling ReloadWhitelist and ApplyUnbanRequests; on Windows,
-// which has no SIGHUP, the 10 second poll does the same. The whitelist is
+// which has no SIGHUP, the 10 second poll does the same. ReloadWeb runs on
+// the same signal and poll for `tarpit-pro web` changes. The whitelist is
 // reloaded only when the file's modification time or size changed, and a
 // reload lifts any ban on a newly whitelisted address. The unban queue is
 // claimed by renaming it, so lines the CLI appends meanwhile go to a fresh
@@ -106,7 +118,8 @@
 // change the decoy port set (which is also written to the configuration file),
 // change custom banners, the tarpit delay and the payload capture cap, run
 // synthetic test attacks (sent to the platform only, never stored or banned),
-// re-issue the agent's secret, stop the agent and upgrade it.
+// re-issue the agent's secret, stop the agent and upgrade it. A config_update
+// may also carry web tripwire settings (see below).
 //
 // Upgrade fetches the newest version from https://api.tarpit.pro and installs
 // the official signed release from https://releases.tarpit.pro (package
@@ -119,6 +132,35 @@
 //
 // Exit, sent when the server is deleted or unlinked in the dashboard, closes
 // the stream and ends the process with status 0 half a second later.
+//
+// # Web tripwire
+//
+// web.go runs package webguard and package maze inside the agent. On Pro and
+// standalone servers, and on honey collectors, the tripwire switches itself
+// on in learning as soon as an access log is found, unless the operator ever
+// ran `tarpit-pro web disable`; nothing is banned until a family is armed.
+// Its detections go through handleAttack, so the whitelists, protection and
+// fleet reports apply to them exactly as to decoy-port attacks. Settings
+// live in the web section of config.yaml and family levels in the
+// tripwire's state file. A change in families, exceptions
+// or deny rules is adopted by the running guard; anything else restarts it.
+// Settings from the dashboard arrive in a signed config_update and carry the
+// revision they were based on, so they cannot undo a local change made
+// since (web_status.go).
+//
+// The maze needs Linux and a server that changes its own firewall: observe
+// servers and honey collectors never run it. It is started before the ban
+// backend's redirect is installed, and the redirect is removed whenever the
+// maze stops, on shutdown and on uninstall. CDN edges and proxies are kept
+// out of the redirect (syncMazeExempt).
+//
+// When linked, the agent sends a web_status summary when the state changes
+// and every five minutes; when the dashboard asks, a web_preview counting
+// what a proposed deny rule would have matched in the last seven days; and
+// web_unbans, the addresses a deny rule's removal or pause lifted here, for
+// the fleet to lift too. web_unbans are kept in webguard-unbans.json and
+// resent until the platform acknowledges them, so a restart does not lose
+// one.
 //
 // # Concurrency
 //
@@ -153,7 +195,8 @@
 // # Shutdown
 //
 // When the context is cancelled the honeypot stops accepting, Start returns
-// and the caller runs Stop: it closes the listeners and the stream, writes the
+// and the caller runs Stop: it stops the web tripwire and removes the maze
+// redirect, closes the listeners and the stream, writes the
 // ban cache (otherwise saved once a minute, so the last minute's bans and
 // unbans would be lost) and closes storage, which makes one last attempt to
 // deliver unsynced attacks before closing the database. The exit command

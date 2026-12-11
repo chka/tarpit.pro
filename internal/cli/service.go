@@ -10,6 +10,7 @@ import (
 	"runtime"
 
 	"github.com/spf13/cobra"
+	"github.com/tarpit-pro/tarpit-agent/internal/ban"
 	"github.com/tarpit-pro/tarpit-agent/internal/config"
 	"github.com/tarpit-pro/tarpit-agent/internal/osservice"
 )
@@ -124,6 +125,14 @@ func runUninstall(cmd *cobra.Command, args []string) error {
 	}
 	if err := osservice.Uninstall(); err != nil {
 		return err
+	}
+	// With no agent left to answer on the maze ports, a redirect would send a
+	// banned address's web traffic to a dead port and leave host firewall
+	// openings for ports nothing listens on.
+	if cfg, err := config.Load(); err == nil {
+		if err := ban.NewManagerWithBackend(cfg.Ban.Duration, cfg.Ban.Backend).DisableMaze(); err != nil {
+			fmt.Printf("  Could not remove the web maze firewall redirect: %v\n", err)
+		}
 	}
 	printSuccess("TarPit.pro service stopped and removed")
 	fmt.Printf("  The binary (%s) and configuration (%s) were left in place.\n", osservice.BinaryPath(), config.ConfigDir())

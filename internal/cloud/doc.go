@@ -176,20 +176,38 @@
 // fallback receiver or offline, where it would only add load. A version report
 // is sent once per connection.
 //
+// # Web tripwire messages
+//
+// The web tripwire (packages webguard and agent) adds three outbound message
+// types, sent with SendWebMessage: web_status, a summary of the tripwire's
+// state for the dashboard; web_preview, the answer to a dashboard question
+// about a proposed deny rule (how many requests and addresses it would have
+// matched in the last seven days, and how many of them browse like people);
+// and
+// web_unbans, the addresses a deny rule's removal or pause lifted, for the
+// platform to lift on the rest of the fleet. Inbound, web settings arrive
+// inside the signed config_update command; there is no unsigned way to
+// change them.
+//
 // # What leaves the machine
 //
 // The agent sends only what the paragraphs above list: registration details,
 // heartbeats, version reports, attack records, captured payload files, ban
-// reports, rule and command outcomes and, on request, the firewall status
-// (banned addresses, rules this agent manages, open decoy ports, OS and
-// internal IPv4 addresses). How much of each attack is sent depends on the
+// reports, rule and command outcomes, the web tripwire messages and, on
+// request, the firewall status (banned addresses, rules this agent manages,
+// open decoy ports, OS and internal IPv4 addresses). How much of each attack is sent depends on the
 // tier: free sends the source address, target port, service, time and whether
 // it was banned, and nothing of what the attacker sent; paid tiers add the
 // captured payload and what was extracted from it (credentials, commands,
 // exploit matches, dropped files). The honeypot only ever sees connections to
-// its own decoy ports, so traffic to the host's real services is never
-// observed and never reported. Connections from whitelisted addresses are
-// discarded before they are stored.
+// its own decoy ports. The one exception is the web tripwire, which reads
+// the access logs of the host's real web server when it is enabled: a
+// request it flags becomes an attack record carrying that request's log line
+// (at most 4 KiB), and web_status carries the log paths, request counts, the
+// operator's exceptions and deny rules and the addresses it suspects of
+// being proxies. Requests it does not flag are never reported. Connections
+// and requests from whitelisted addresses are discarded before they are
+// stored.
 //
 // What never leaves: the secret itself except as the bearer credential on TLS
 // requests to the platform, the configuration and secret files and the command

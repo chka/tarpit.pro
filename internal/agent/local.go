@@ -139,6 +139,7 @@ func (a *Agent) localWhitelistLoop(ctx context.Context) {
 		case <-t.C:
 			a.ReloadWhitelist()
 			a.ApplyUnbanRequests()
+			a.ReloadWeb()
 		}
 	}
 }
@@ -166,6 +167,7 @@ func (a *Agent) startOffline(ctx context.Context) error {
 		}
 	}()
 	go a.localWhitelistLoop(ctx)
+	a.startWeb(ctx)
 
 	return a.honeypot.Start(ctx)
 }

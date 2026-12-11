@@ -49,6 +49,16 @@ type Attack struct {
 	// on disk at Path for the payload upload.
 	Files    []PayloadFileRef `json:"files,omitempty"`
 	FileData map[int][]byte   `json:"file_data,omitempty"`
+	// BaitFrom is the address the web maze handed the captured credentials
+	// to: reuse ties a rotated address to the same actor.
+	BaitFrom string `json:"bait_from,omitempty"`
+	// AuthorizedScanner marks a web detection of a commercial scanner the
+	// customer likely runs on purpose; it is recorded, not banned.
+	AuthorizedScanner bool `json:"authorized_scanner,omitempty"`
+	// DenyRule is the operator's deny rule (dny_...) a web detection
+	// matched; its ban reason is then deny:<id>, so removing the rule can
+	// find and lift every ban it caused.
+	DenyRule string `json:"deny_rule,omitempty"`
 
 	// release returns the payload's capture budget reservation. It is held
 	// until the handler has finished with the record, because the hex and

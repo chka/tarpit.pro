@@ -68,7 +68,9 @@ decide whether the source is hostile; the connection already did.
 | `service` | Protocol emulators, their registry, session limits and memory budget | `internal/service/doc.go` |
 | `service/shell` | Records commands typed after a login | `internal/service/shell/shell.go` |
 | `agent` | Construction order, background loops, the attack pipeline, shutdown | `internal/agent/doc.go` |
-| `ban` | Firewall backends, the ban cache, expiry, protected addresses | `internal/ban/doc.go` |
+| `ban` | Firewall backends, the ban cache, expiry, protected addresses, the maze redirect | `internal/ban/doc.go` |
+| `webguard` | The web tripwire: reads the real web server's access logs and flags requests no visitor makes | `internal/webguard/doc.go` |
+| `webguard/maze` | The slow bait site banned addresses are redirected to on 80 and 443 | `internal/webguard/maze/doc.go` |
 | `whitelist` | Local and platform whitelists | `internal/whitelist/doc.go` |
 | `firewall` | Allow and deny rules managed from the dashboard | `internal/firewall/doc.go` |
 | `storage` | SQLite attack store, retention, unsynced queue | `internal/storage/doc.go` |
@@ -103,6 +105,20 @@ decide whether the source is hostile; the connection already did.
 7. **Report.** When linked, the attack and the ban go to the platform over the stream. The
    platform decides which of the operator's other servers should also ban the source and
    sends each a signed `fleet_ban`.
+
+### Web requests
+
+Port 443 is usually the operator's own website, so no decoy can listen there. The web
+tripwire (`internal/webguard`) applies the customer filter to the website from the side:
+it follows the web server's access log and flags requests no visitor makes, such as a
+`.env` file, a webshell, an exploit URL, a hidden trap link or a burst of missing pages.
+Unlike a decoy connection these need judgement, because a real site may serve some of
+those paths. So the tripwire learns which paths the site serves, never holds a CDN edge
+or proxy responsible for its clients, and starts every family in learning. The operator
+arms a family once it has run clean for a week and 100 requests, first on this server
+only (a 24 hour ban, not reported) and then for the fleet. A flagged request becomes a
+`honeypot.Attack` and enters the pipeline above at step 4. With the maze on, a banned address that returns on 80 or 443 is redirected by the
+firewall to a slow bait site instead of being dropped.
 
 ## 5. Design principles
 
@@ -158,9 +174,14 @@ While linked, the agent sends:
 - heartbeats: uptime, attack and ban counters, the number of open decoy ports and the
   host's internal IPv4 and IPv6 addresses
 - on request from a signed or read-only command: port, banner and firewall status
+- with the web tripwire on: a status summary (log paths, request counts, family levels,
+  exceptions, deny rules, suspected proxies), counts answering a deny rule preview, and the
+  addresses a removed or paused deny rule unbanned
 
 It does not send the contents of the host's own files, its real services' traffic or
-anything about connections to ports the agent does not own.
+anything about connections to ports the agent does not own. The web tripwire is the one
+reader of a real service: it reads the web server's access log, and a request it flags is
+reported with that request's log line. Requests it does not flag are never reported.
 
 Independent of the link, the agent asks public address echo services for the host's
 public IP and fetches the list of TarPit.pro infrastructure addresses it must never ban.
@@ -169,7 +190,7 @@ public IP and fetches the list of TarPit.pro infrastructure addresses it must ne
 
 The signed command set is listed in `internal/cloud/doc.go`. In summary, the platform can
 update whitelists, ban and unban addresses across the fleet, change the decoy ports and
-custom banners, manage firewall rules, rotate the agent's credential, start a test run,
+custom banners, change the web tripwire's settings, manage firewall rules, rotate the agent's credential, start a test run,
 stop the agent and order an upgrade.
 
 An upgrade installs the latest official signed release. On a server running a binary you

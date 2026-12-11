@@ -88,4 +88,21 @@
 // attackers return with their full toolkit and the collector can record it.
 // Per-port modes in ports.modes select between the default tarpit behaviour
 // and collector behaviour for individual ports.
+//
+// # Web tripwire
+//
+// The web section (WebConfig) holds the web tripwire's settings: whether it
+// is on and whether the operator switched it off for good, the access logs
+// to follow (empty: auto-detect), the readiness thresholds, exceptions, deny
+// rules, trusted proxies, trap paths and the maze with its two ports. Zero
+// values mean the defaults applied by WithDefaults, so a config.yaml written
+// before the tripwire existed loads with it off. Validate holds the limits
+// the platform also enforces. Every change from the CLI or the dashboard
+// calls Touch, which raises ConfigRev. A dashboard change based on an older
+// revision applies only what it explicitly changes and never switches back
+// on a tripwire the operator switched off since, so it cannot undo a local
+// change it never saw.
+// The family levels are not here: they live in the tripwire's own state file
+// (package webguard). HasWebGuard names the tiers that include it: Pro and
+// standalone.
 package config
