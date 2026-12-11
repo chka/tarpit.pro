@@ -53,8 +53,10 @@ type webRuntime struct {
 	guard       *webguard.Guard
 	maze        *maze.Server
 	startErr    string
-	lastError   string
-	mazeOn      bool
+	// Why the maze is switched on but not running, shown on the dashboard.
+	mazeReason string
+	lastError  string
+	mazeOn     bool
 	// mazeSwept is set once a redirect left by an earlier run is cleared.
 	mazeSwept bool
 	// baitFile stays open across restarts so the maze and the linking share
@@ -251,6 +253,7 @@ func (a *Agent) runWebLocked(w config.WebConfig) {
 // redirect is in place.
 func (a *Agent) launchWebLocked(w config.WebConfig) bool {
 	a.web.startErr = ""
+	a.web.mazeReason = ""
 	if !w.Enabled {
 		return false
 	}
@@ -325,7 +328,8 @@ func (a *Agent) launchWebLocked(w config.WebConfig) bool {
 		return false
 	}
 	if !a.mazeSupported() {
-		log.Printf("Web maze stays off: this server never changes its own firewall")
+		a.web.mazeReason = a.mazeUnsupportedReason()
+		log.Printf("Web maze stays off: %s", a.web.mazeReason)
 		return false
 	}
 	srv, err := maze.New(maze.Config{
@@ -334,12 +338,14 @@ func (a *Agent) launchWebLocked(w config.WebConfig) bool {
 		DataDir:   dataDir,
 	}, bait, a.mazeAttack)
 	if err != nil {
+		a.web.mazeReason = "the maze could not start: " + err.Error()
 		log.Printf("Web maze not started: %v", err)
 		return false
 	}
 	// Bound before the redirect exists, so a banned address is never sent to
 	// a port nothing answers on.
 	if err := srv.Listen(); err != nil {
+		a.web.mazeReason = "the maze could not open its ports: " + err.Error()
 		log.Printf("Web maze not started: %v", err)
 		return false
 	}
@@ -363,6 +369,7 @@ func (a *Agent) launchWebLocked(w config.WebConfig) bool {
 		}
 	}()
 	if err := a.banManager.EnableMaze(w.Maze.HTTPPort, w.Maze.HTTPSPort); err != nil {
+		a.web.mazeReason = "the firewall redirect could not be added, so banned addresses stay dropped: " + err.Error()
 		log.Printf("Web maze off, banned addresses stay dropped: %v", err)
 		mcancel()
 		return false
@@ -422,6 +429,16 @@ func (a *Agent) stopWeb() {
 // servers that must never touch their own firewall.
 func (a *Agent) mazeSupported() bool {
 	return runtime.GOOS == "linux" && a.banManager != nil && !a.noLocalBans()
+}
+
+func (a *Agent) mazeUnsupportedReason() string {
+	if runtime.GOOS != "linux" {
+		return "the maze needs Linux"
+	}
+	if a.banManager == nil {
+		return "banning is not available on this server"
+	}
+	return "this server never bans or changes its own firewall (honey collector or observe only). The maze works by redirecting banned addresses in the firewall."
 }
 
 func (a *Agent) setBait(b baitIndex) {

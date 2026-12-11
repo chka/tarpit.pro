@@ -152,7 +152,9 @@
 // servers and honey collectors never run it. It is started before the ban
 // backend's redirect is installed, and the redirect is removed whenever the
 // maze stops, on shutdown and on uninstall. CDN edges and proxies are kept
-// out of the redirect (syncMazeExempt).
+// out of the redirect (syncMazeExempt). When the maze is switched on but
+// cannot run, the reason is logged and reported in web_status, so the
+// dashboard can say why instead of showing a switch that does nothing.
 //
 // When linked, the agent sends a web_status summary when the state changes
 // and every five minutes; when the dashboard asks, a web_preview counting

@@ -79,10 +79,11 @@ type webSource struct {
 }
 
 type webMazeStatus struct {
-	Listening      bool  `json:"listening"`
-	ConnectionsNow int   `json:"connections_now"`
-	BaitServed     int   `json:"bait_served"`
-	BaitReused     int64 `json:"bait_reused"`
+	Listening      bool   `json:"listening"`
+	ConnectionsNow int    `json:"connections_now"`
+	BaitServed     int    `json:"bait_served"`
+	BaitReused     int64  `json:"bait_reused"`
+	NotRunning     string `json:"not_running,omitempty"`
 }
 
 const webMaxSuspected = 16
@@ -202,6 +203,9 @@ func (a *Agent) buildWebStatusLocked() webStatus {
 		Detections24h: st.Custom24h, DetectionsTotal: st.CustomTotal,
 	})
 	ws.Maze.Listening = a.web.mazeOn && a.web.mazeListening.Load()
+	if !ws.Maze.Listening {
+		ws.Maze.NotRunning = a.web.mazeReason
+	}
 	if a.web.maze != nil {
 		ws.Maze.ConnectionsNow = a.web.maze.Active()
 	}

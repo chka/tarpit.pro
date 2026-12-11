@@ -24,7 +24,7 @@ import (
 // source rather than being injected at link time so that every build of a
 // given commit, signed or not, reports the same version. It is raised with
 // every change to the agent.
-var Version = "1.108"
+var Version = "1.109"
 
 var startCmd = &cobra.Command{
 	Use:   "start",

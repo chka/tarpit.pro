@@ -1149,6 +1149,11 @@ never sent to a port nothing answers on. CDN edges and trusted proxies are never
 redirected. Observe servers and honey collectors never run the maze, because it works by
 changing the firewall.
 
+When the maze is switched on but not running, the agent log says why (not Linux, a server
+that never changes its firewall, the maze ports could not be opened, the redirect could
+not be added); a linked server also shows the reason in the dashboard. Banned addresses
+are then dropped on 80 and 443 like on every other port.
+
 ### 8.7 Keys
 
 All under `web` in `config.yaml`. `web enable`, `arm`, `learn`, `off`, `allow` and `deny`
