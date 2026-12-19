@@ -16,19 +16,28 @@ import (
 var cdnFiles embed.FS
 
 // CDNRanges are the embedded CDN edge ranges, for the maze exemption.
-func CDNRanges() []string { return cdnRanges() }
-
-func cdnRanges() []string {
+func CDNRanges() []string {
 	var out []string
+	for _, r := range cdnRanges() {
+		out = append(out, r.cidr)
+	}
+	return out
+}
+
+type cdnRange struct{ cidr, provider string }
+
+func cdnRanges() []cdnRange {
+	var out []cdnRange
 	files, _ := fs.ReadDir(cdnFiles, "cdnranges")
 	for _, f := range files {
 		b, err := cdnFiles.ReadFile("cdnranges/" + f.Name())
 		if err != nil {
 			continue
 		}
+		provider := strings.TrimSuffix(f.Name(), ".txt")
 		for _, l := range strings.Split(string(b), "\n") {
 			if l = strings.TrimSpace(l); l != "" && !strings.HasPrefix(l, "#") {
-				out = append(out, l)
+				out = append(out, cdnRange{l, provider})
 			}
 		}
 	}
@@ -40,14 +49,24 @@ func cdnRanges() []string {
 // reverse proxy or load balancer). Banning one would cut off every visitor
 // behind it.
 type proxySet struct {
-	nets  []*net.IPNet
-	hosts map[string]bool // single addresses, most of Bunny's list
+	nets  []proxyNet
+	hosts map[string]string // single addresses, most of Bunny's list -> provider
+}
+
+// proxyNet's provider names the CDN; "" is an operator-declared proxy.
+type proxyNet struct {
+	n        *net.IPNet
+	provider string
 }
 
 func newProxySet(trusted []string) (*proxySet, error) {
-	ps := &proxySet{hosts: map[string]bool{}}
-	for _, c := range append(cdnRanges(), trusted...) {
-		c = strings.TrimSpace(c)
+	ps := &proxySet{hosts: map[string]string{}}
+	all := cdnRanges()
+	for _, t := range trusted {
+		all = append(all, cdnRange{t, ""})
+	}
+	for _, r := range all {
+		c := strings.TrimSpace(r.cidr)
 		if c == "" {
 			continue
 		}
@@ -67,26 +86,52 @@ func newProxySet(trusted []string) (*proxySet, error) {
 			return nil, fmt.Errorf("trusted proxy %q: %w", c, err)
 		}
 		if ones, bits := n.Mask.Size(); ones == bits {
-			ps.hosts[n.IP.String()] = true
+			// The operator's word wins over a CDN list for the same address.
+			if _, seen := ps.hosts[n.IP.String()]; !seen || r.provider == "" {
+				ps.hosts[n.IP.String()] = r.provider
+			}
 			continue
 		}
-		ps.nets = append(ps.nets, n)
+		ps.nets = append(ps.nets, proxyNet{n, r.provider})
 	}
 	return ps, nil
 }
 
 func (ps *proxySet) contains(ipStr string) bool {
+	_, ok := ps.lookup(ipStr)
+	return ok
+}
+
+// cdn names the CDN whose published range holds ip, or "" when ip is no
+// CDN address or the operator declared it a proxy.
+func (ps *proxySet) cdn(ipStr string) string {
+	p, _ := ps.lookup(ipStr)
+	return p
+}
+
+func (ps *proxySet) lookup(ipStr string) (provider string, ok bool) {
 	ip := net.ParseIP(ipStr)
 	if ip == nil {
-		return false
+		return "", false
 	}
-	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() || ps.hosts[ip.String()] {
-		return true
+	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() {
+		return "", true
+	}
+	if p, ok := ps.hosts[ip.String()]; ok {
+		if p == "" {
+			return "", true
+		}
+		provider, ok = p, true
 	}
 	for _, n := range ps.nets {
-		if n.Contains(ip) {
-			return true
+		if n.n.Contains(ip) {
+			if n.provider == "" {
+				return "", true
+			}
+			if !ok {
+				provider, ok = n.provider, true
+			}
 		}
 	}
-	return false
+	return provider, ok
 }

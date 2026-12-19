@@ -245,7 +245,7 @@ func TestWebStatusShape(t *testing.T) {
 	var m map[string]interface{}
 	json.Unmarshal(b, &m)
 	for _, k := range []string{"available", "sources", "config_rev", "config_changed_at", "suspected_proxies",
-		"trusted_proxies", "ban_commercial_scanners", "enabled", "disabled_by_operator", "logs", "log_errors", "proxy_hits", "proxy_warning",
+		"trusted_proxies", "ban_commercial_scanners", "enabled", "disabled_by_operator", "logs", "log_errors", "proxy_hits", "proxy_addrs", "proxy_warning",
 		"learn_started", "requests_seen", "allowlist_size", "families", "maze", "trap_paths", "exceptions",
 		"snippet_robots", "snippet_html", "agent_version"} {
 		if _, ok := m[k]; !ok {

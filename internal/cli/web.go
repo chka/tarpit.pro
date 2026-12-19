@@ -367,7 +367,7 @@ func printWebStatus(st webguard.Status, w config.WebConfig) {
 		printWarning("%d address%s behave like a proxy or load balancer, so bans on them are held back: %s", n, plural(n, "", "es"), strings.Join(st.SuspectedProxies, ", "))
 	}
 	if st.ProxyHits > 0 {
-		printWarning("%d requests came from a CDN, proxy or load balancer and were never banned: log the real client IP (nginx real_ip_header / set_real_ip_from)", st.ProxyHits)
+		printWarning("%s", webguard.ProxyWarning(st.ProxyHits, st.ProxyAddrs))
 	}
 }
 

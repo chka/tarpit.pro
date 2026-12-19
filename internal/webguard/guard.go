@@ -87,6 +87,11 @@ type Guard struct {
 	deferred    map[string][]Entry
 	lastEmit    map[string]time.Time
 	proxyWarned bool
+	// fronting are the CDNs the site's own hostnames resolve to. Another
+	// CDN's address is a client on that CDN's network, not a proxy hiding
+	// visitors.
+	fronting map[string]bool
+	res      Resolver
 }
 
 // New prepares a guard. With no logs configured it follows whichever of
@@ -143,6 +148,7 @@ func newGuard(cfg Config, emit func(*honeypot.Attack), res Resolver, now func() 
 		burst:  newBurstScorer(cfg.BurstWindow, cfg.BurstThreshold),
 		verCh:  make(chan string, 256), now: now, st: st,
 		deferred: map[string][]Entry{}, lastEmit: map[string]time.Time{},
+		fronting: map[string]bool{}, res: res,
 	}
 	g.ver = newVerifier(res, now, g.verCh)
 	return g, nil
@@ -163,6 +169,11 @@ func (g *Guard) Run(ctx context.Context) {
 	go func() {
 		defer wg.Done()
 		g.ver.run(ctx)
+	}()
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		g.watchFronting(ctx)
 	}()
 	log.Printf("webguard: following %s", strings.Join(g.logs, ", "))
 	// Rules removed while the guard was not running still owe their unbans.
@@ -252,6 +263,7 @@ func (g *Guard) adoptLocked() bool {
 		// The running guard's deny bookkeeping is the newest: a relearn
 		// resets learning, never the operator's verdicts.
 		disk.Denies, disk.Custom, disk.Maze = g.st.Denies, g.st.Custom, g.st.Maze
+		disk.ProxyDaily, disk.ProxyAddrs = g.st.ProxyDaily, g.st.ProxyAddrs
 		disk.ReadyDays, disk.ReadyRequests = g.st.ReadyDays, g.st.ReadyRequests
 		g.st = disk
 		log.Printf("webguard: learning restarted by operator")
@@ -386,8 +398,8 @@ func (g *Guard) process(e Entry) {
 	}
 	rule := g.pickRule(rules)
 	if proxied {
-		if len(rules) > 0 || g.missCounts(e) {
-			g.st.ProxyHits++
+		if (len(rules) > 0 || g.missCounts(e)) && g.hidesVisitors(e.RemoteIP) {
+			g.st.noteProxyHit(e.RemoteIP, g.proxy.cdn(e.RemoteIP), now)
 			g.dirty = true
 			if !g.proxyWarned {
 				g.proxyWarned = true

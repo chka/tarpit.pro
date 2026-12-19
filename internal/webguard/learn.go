@@ -42,7 +42,6 @@ type state struct {
 	ReadyRequests int64                   `json:"ready_requests"`
 	Generation    int64                   `json:"generation"`
 	Requests      int64                   `json:"requests"`
-	ProxyHits     int64                   `json:"proxy_hits"`
 	Allowlist     map[string]*pathStat    `json:"allowlist"`
 	Detections    map[string]int64        `json:"detections"` // by rule
 	Families      map[string]*familyState `json:"families"`
@@ -63,6 +62,10 @@ type state struct {
 	NormalTotal int64                     `json:"normal_total"`
 	Candidates  map[string]*edgeCandidate `json:"edge_candidates,omitempty"`
 	Tainted     map[string]bool           `json:"edge_tainted,omitempty"`
+	// ProxyDaily counts, by unix day, suspicious requests that arrived
+	// through a proxy hiding the visitor; ProxyAddrs are those proxies.
+	ProxyDaily map[int64]int64       `json:"proxy_daily,omitempty"`
+	ProxyAddrs map[string]*proxyAddr `json:"proxy_addrs,omitempty"`
 }
 
 func newState(now time.Time, learnDays int) *state {
@@ -140,6 +143,12 @@ func (s *state) fill() {
 	}
 	if s.Edges == nil {
 		s.Edges = map[string]time.Time{}
+	}
+	if s.ProxyDaily == nil {
+		s.ProxyDaily = map[int64]int64{}
+	}
+	if s.ProxyAddrs == nil {
+		s.ProxyAddrs = map[string]*proxyAddr{}
 	}
 	if s.Pending == nil {
 		s.Pending = map[string]string{}

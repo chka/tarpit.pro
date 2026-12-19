@@ -511,7 +511,7 @@ type Status struct {
 	Days         float64          `json:"days"`         // since learning started
 	Allowlist    int              `json:"allowlist"`
 	Requests     int64            `json:"requests"`
-	ProxyHits    int64            `json:"proxy_hits"`
+	ProxyHits    int64            `json:"proxy_hits"` // in the last ProxyWindow, from ProxyAddrs
 	Detections   map[string]int64 `json:"detections"` // by rule
 	Families     []FamilyStatus   `json:"families"`   // the log families, in LogFamilies order
 	// SuspectedProxies behaved like a proxy or load balancer for days; their
@@ -523,6 +523,7 @@ type Status struct {
 	CustomTotal      int64               `json:"custom_total"`
 	Denies           map[string]DenyInfo `json:"denies"`
 	Logs             []string            `json:"logs,omitempty"`
+	ProxyAddrs       []ProxyAddr         `json:"proxy_addrs,omitempty"`
 }
 
 // Family returns the status of one log family.
@@ -545,7 +546,7 @@ func (s *state) status(now time.Time) Status {
 		LearnStarted: s.LearnStarted, LearnDays: s.LearnDays,
 		ReminderDue: s.anyLearning() && s.LearnDays > 0 && days >= float64(s.LearnDays),
 		Days:        days, Allowlist: len(s.Allowlist), Requests: s.Requests, Detections: det,
-		ProxyHits: s.ProxyHits, Maze24h: s.Maze.last24h(now), MazeTotal: s.Maze.Total,
+		ProxyHits: s.proxyHits(now), ProxyAddrs: s.proxyAddrs(now), Maze24h: s.Maze.last24h(now), MazeTotal: s.Maze.Total,
 		Custom24h: s.Custom.last24h(now), CustomTotal: s.Custom.Total, Denies: s.denyInfos(),
 		SuspectedProxies: s.suspectedEdges(now),
 	}
@@ -632,6 +633,7 @@ func Relearn(dataDir string) error {
 	// bans they must lift on removal, and the counts stay.
 	if keep != nil {
 		s.Denies, s.Custom, s.Maze = keep.Denies, keep.Custom, keep.Maze
+		s.ProxyDaily, s.ProxyAddrs = keep.ProxyDaily, keep.ProxyAddrs
 		s.ReadyDays, s.ReadyRequests = keep.ReadyDays, keep.ReadyRequests
 		s.fill()
 	}

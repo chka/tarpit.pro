@@ -1122,7 +1122,11 @@ bans are withheld until you add it to `web.trusted_proxies`.
 
 If your web server logs the proxy's address, configure it to log the real client (nginx
 `real_ip_header` with `set_real_ip_from`, Apache `mod_remoteip`) so the tripwire can see
-who sent each request.
+who sent each request. `web status` warns about this, naming the proxy, only when a
+suspicious request came through something really in front of the site: a private address,
+a trusted proxy or a CDN the site's own hostnames resolve to. A crawler or Worker on a CDN's
+network reaching the server directly is a client, not a proxy. The warning clears seven
+days after the last such request.
 
 ### 8.6 The maze
 

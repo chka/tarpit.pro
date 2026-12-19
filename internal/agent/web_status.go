@@ -30,6 +30,7 @@ type webStatus struct {
 	Logs                  []string                `json:"logs"`
 	LogErrors             []string                `json:"log_errors"`
 	ProxyHits             int64                   `json:"proxy_hits"`
+	ProxyAddrs            []webguard.ProxyAddr    `json:"proxy_addrs"`
 	ProxyWarning          string                  `json:"proxy_warning"`
 	SuspectedProxies      []string                `json:"suspected_proxies"`
 	SuspectedWarning      string                  `json:"suspected_warning,omitempty"`
@@ -157,10 +158,9 @@ func (a *Agent) buildWebStatusLocked() webStatus {
 	if a.web.startErr != "" {
 		ws.LogErrors = append(ws.LogErrors, a.web.startErr)
 	}
-	ws.ProxyHits = st.ProxyHits
+	ws.ProxyHits, ws.ProxyAddrs = st.ProxyHits, st.ProxyAddrs
 	if st.ProxyHits > 0 {
-		ws.ProxyWarning = fmt.Sprintf("%d suspicious requests came from a CDN, proxy or load balancer address, so the real visitor is hidden and nothing from it is banned. "+
-			"Log the real client IP: nginx set_real_ip_from <proxy range>; real_ip_header X-Forwarded-For (or CF-Connecting-IP); apache mod_remoteip.", st.ProxyHits)
+		ws.ProxyWarning = webguard.ProxyWarning(st.ProxyHits, st.ProxyAddrs)
 	}
 	if n := len(st.SuspectedProxies); n > 0 {
 		ws.SuspectedProxies = st.SuspectedProxies[:min(n, webMaxSuspected)]
