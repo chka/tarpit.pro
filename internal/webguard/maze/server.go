@@ -268,6 +268,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(io.LimitReader(r.Body, bodyMax))
 
 	p := r.URL.Path
+	if img, ok := icon(p); ok {
+		s.record(r, ip, srcPort, port, body, false)
+		s.serveIcon(w, r, img)
+		return
+	}
 	kind := classify(p)
 	var ctype string
 	var page []byte
