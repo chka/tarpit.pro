@@ -45,6 +45,9 @@ const (
 type Config struct {
 	HTTPPort, HTTPSPort int
 	DataDir             string
+	// Banned reports whether ip is banned now. The firewall already keeps
+	// everyone else out; this holds if its rules are missing or changed.
+	Banned func(ip string) bool
 }
 
 type Server struct {
@@ -84,6 +87,9 @@ type Server struct {
 func New(cfg Config, bait *Bait, emit func(*honeypot.Attack)) (*Server, error) {
 	if bait == nil || emit == nil {
 		return nil, errors.New("maze: bait and emit are required")
+	}
+	if cfg.Banned == nil {
+		return nil, errors.New("maze: no ban check")
 	}
 	for _, p := range []int{cfg.HTTPPort, cfg.HTTPSPort} {
 		if p < 1 || p > 65535 {
@@ -148,9 +154,8 @@ func (s *Server) Run(ctx context.Context) error {
 }
 
 // Listen binds both ports so the caller learns of a bind failure before it
-// points the firewall here. It listens on all interfaces: REDIRECT delivers
-// to the address the packet arrived on, and anyone reaching these ports
-// directly is a scanner anyway.
+// points the firewall here. It listens on all interfaces because REDIRECT
+// delivers to the address the packet arrived on.
 func (s *Server) Listen() error {
 	s.lnMu.Lock()
 	defer s.lnMu.Unlock()
@@ -250,6 +255,10 @@ loop:
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ip, srcPort := splitAddr(r.RemoteAddr)
+	// Asked again per request: a ban can be lifted on an open connection.
+	if !s.cfg.Banned(ip) {
+		panic(http.ErrAbortHandler)
+	}
 	port := 80
 	if r.TLS != nil {
 		port = 443
@@ -696,7 +705,7 @@ func (l *capListener) Accept() (net.Conn, error) {
 			return nil, err
 		}
 		ip, _ := splitAddr(c.RemoteAddr().String())
-		if !l.s.allowConn(ip, time.Now()) || !l.s.acquire(ip) {
+		if !l.s.cfg.Banned(ip) || !l.s.allowConn(ip, time.Now()) || !l.s.acquire(ip) {
 			c.Close()
 			continue
 		}

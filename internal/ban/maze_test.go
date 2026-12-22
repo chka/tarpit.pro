@@ -985,3 +985,48 @@ ufw allow proto tcp to any port 40002 comment 'tarpit-pro maze'
 		t.Error("rule not ours deleted")
 	}
 }
+
+// The maze ports are open to all in ufw, so our own chain must drop whoever
+// was not redirected, with the accept for redirected traffic above that drop.
+func TestMazePortsClosedToDirectConnections(t *testing.T) {
+	f := installFakeFW(t)
+	if err := (&NftablesBackend{initialized: true}).EnableMaze(48080, 48443); err != nil {
+		t.Fatal(err)
+	}
+	if err := newTestIptables().EnableMaze(48080, 48443); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range [][2]string{
+		{`nft insert rule inet tarpit-pro input tcp dport { 48080, 48443 } drop comment "TarPit.pro: maze"`,
+			`nft insert rule inet tarpit-pro input ct status dnat tcp dport { 48080, 48443 } accept comment "TarPit.pro: maze"`},
+		{"iptables -I TARPIT-PRO 1 -p tcp -m multiport --dports 48080,48443 -m comment --comment tarpit-pro-maze -j DROP",
+			"iptables -I TARPIT-PRO 1 -p tcp -m conntrack --ctstate DNAT -m multiport --dports 48080,48443 -m comment --comment tarpit-pro-maze -j ACCEPT"},
+		{"ip6tables -I TARPIT-PRO 1 -p tcp -m multiport --dports 48080,48443 -m comment --comment tarpit-pro-maze -j DROP",
+			"ip6tables -I TARPIT-PRO 1 -p tcp -m conntrack --ctstate DNAT -m multiport --dports 48080,48443 -m comment --comment tarpit-pro-maze -j ACCEPT"},
+	} {
+		drop, accept := f.index(r[0]), f.index(r[1])
+		if drop < 0 || accept < drop {
+			t.Errorf("drop at %d, accept at %d for %q", drop, accept, r[0])
+		}
+	}
+}
+
+func TestIptablesMazeDropIsRemovedAndNotABan(t *testing.T) {
+	f := installFakeFW(t)
+	listing := `-N TARPIT-PRO
+-A TARPIT-PRO -p tcp -m conntrack --ctstate DNAT -m multiport --dports 48080,48443 -m comment --comment tarpit-pro-maze -j ACCEPT
+-A TARPIT-PRO -p tcp -m multiport --dports 48080,48443 -m comment --comment tarpit-pro-maze -j DROP
+-A TARPIT-PRO -s 203.0.113.5/32 -m comment --comment "tarpit-pro:x" -j DROP
+`
+	f.outputs["iptables -S TARPIT-PRO"] = listing
+	if err := newTestIptables().deleteMazeRules("iptables"); err != nil {
+		t.Fatal(err)
+	}
+	if f.index("iptables -D TARPIT-PRO 2") < 0 || f.index("iptables -D TARPIT-PRO 1") < f.index("iptables -D TARPIT-PRO 2") || f.count("iptables -D") != 2 {
+		t.Errorf("deletes: %v", f.cmds)
+	}
+	rules := parseIptablesRules(listing)
+	if len(rules) != 3 || rules[0] != nil || rules[1] != nil || rules[2].String() != "203.0.113.5" {
+		t.Errorf("bans parsed as %v", rules)
+	}
+}

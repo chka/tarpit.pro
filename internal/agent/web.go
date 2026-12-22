@@ -336,6 +336,10 @@ func (a *Agent) launchWebLocked(w config.WebConfig) bool {
 		HTTPPort:  w.Maze.HTTPPort,
 		HTTPSPort: w.Maze.HTTPSPort,
 		DataDir:   dataDir,
+		Banned: func(ip string) bool {
+			_, ok := a.banManager.BannedFor(ip)
+			return ok
+		},
 	}, bait, a.mazeAttack)
 	if err != nil {
 		a.web.mazeReason = "the maze could not start: " + err.Error()

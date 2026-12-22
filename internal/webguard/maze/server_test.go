@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -45,6 +46,8 @@ func (s *sink) all() []*honeypot.Attack {
 	return append([]*honeypot.Attack(nil), s.attacks...)
 }
 
+func everyoneBanned(string) bool { return true }
+
 // start runs the maze on ephemeral loopback ports with fast pacing.
 func start(t *testing.T, tune func(*Server)) (*Server, *sink, string, string) {
 	t.Helper()
@@ -54,7 +57,7 @@ func start(t *testing.T, tune func(*Server)) (*Server, *sink, string, string) {
 		t.Fatal(err)
 	}
 	k := &sink{}
-	s, err := New(Config{HTTPPort: 48080, HTTPSPort: 48443, DataDir: dir}, b, k.emit)
+	s, err := New(Config{HTTPPort: 48080, HTTPSPort: 48443, DataDir: dir, Banned: everyoneBanned}, b, k.emit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -320,7 +323,7 @@ func TestNewValidates(t *testing.T) {
 			t.Errorf("config %+v accepted", cfg)
 		}
 	}
-	if _, err := New(Config{HTTPPort: 1, HTTPSPort: 2, DataDir: t.TempDir()}, nil, emit); err == nil {
+	if _, err := New(Config{HTTPPort: 1, HTTPSPort: 2, DataDir: t.TempDir(), Banned: everyoneBanned}, nil, emit); err == nil {
 		t.Error("nil bait accepted")
 	}
 }
@@ -394,7 +397,7 @@ func TestNewUsesFictionalHostForCert(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := New(Config{HTTPPort: 48080, HTTPSPort: 48443, DataDir: dir}, b, func(*honeypot.Attack) {})
+	s, err := New(Config{HTTPPort: 48080, HTTPSPort: 48443, DataDir: dir, Banned: everyoneBanned}, b, func(*honeypot.Attack) {})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -405,7 +408,7 @@ func TestNewUsesFictionalHostForCert(t *testing.T) {
 	if real, _ := os.Hostname(); real != "" && strings.Contains(leaf.Subject.CommonName, real) {
 		t.Fatalf("cert names the real host %q", real)
 	}
-	s2, err := New(Config{HTTPPort: 48080, HTTPSPort: 48443, DataDir: dir}, b, func(*honeypot.Attack) {})
+	s2, err := New(Config{HTTPPort: 48080, HTTPSPort: 48443, DataDir: dir, Banned: everyoneBanned}, b, func(*honeypot.Attack) {})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -607,7 +610,7 @@ func TestListenThenServe(t *testing.T) {
 	}
 	k := &sink{}
 	hp, hsp := freePort(t), freePort(t)
-	s, err := New(Config{HTTPPort: hp, HTTPSPort: hsp, DataDir: dir}, b, k.emit)
+	s, err := New(Config{HTTPPort: hp, HTTPSPort: hsp, DataDir: dir, Banned: everyoneBanned}, b, k.emit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -624,7 +627,7 @@ func TestListenThenServe(t *testing.T) {
 
 	// The port is bound before Serve runs, so a second server must fail to
 	// bind rather than both appearing to start.
-	other, err := New(Config{HTTPPort: hp, HTTPSPort: freePort(t), DataDir: t.TempDir()}, b, k.emit)
+	other, err := New(Config{HTTPPort: hp, HTTPSPort: freePort(t), DataDir: t.TempDir(), Banned: everyoneBanned}, b, k.emit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -674,5 +677,41 @@ func TestBaitFastListingSlow(t *testing.T) {
 	_, page := get(t, "http://"+httpAddr+"/old/")
 	if want := time.Duration(len(page)/8-1) * 5 * time.Millisecond; time.Since(t0) < want/2 {
 		t.Fatalf("listing of %d bytes not dripped: %v", len(page), time.Since(t0))
+	}
+}
+
+func TestOnlyBannedAddressesServed(t *testing.T) {
+	var banned atomic.Bool
+	_, k, httpAddr, _ := start(t, func(s *Server) {
+		s.cfg.Banned = func(string) bool { return banned.Load() }
+	})
+	c := &http.Client{Timeout: 5 * time.Second}
+	if resp, err := c.Get("http://" + httpAddr + "/.env"); err == nil {
+		resp.Body.Close()
+		t.Fatalf("unbanned address got status %d", resp.StatusCode)
+	}
+
+	banned.Store(true)
+	resp, err := c.Get("http://" + httpAddr + "/.env")
+	if err != nil {
+		t.Fatalf("banned address refused: %v", err)
+	}
+	io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+
+	// Same keep-alive connection, ban lifted in between.
+	banned.Store(false)
+	if resp, err := c.Get("http://" + httpAddr + "/.env"); err == nil {
+		resp.Body.Close()
+		t.Fatal("still served after the ban was lifted")
+	}
+	if n := len(k.all()); n != 1 {
+		t.Fatalf("%d requests recorded, want only the banned one", n)
+	}
+}
+
+func TestNewNeedsBanCheck(t *testing.T) {
+	if _, err := New(Config{HTTPPort: 48080, HTTPSPort: 48443, DataDir: t.TempDir()}, nil, nil); err == nil {
+		t.Fatal("maze started without a ban check")
 	}
 }

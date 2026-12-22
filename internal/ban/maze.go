@@ -513,8 +513,16 @@ func (n *NftablesBackend) EnableMaze(httpPort, httpsPort int) error {
 		}
 	}
 
-	if err := n.deleteMazeAccept(); err != nil {
+	if err := n.deleteMazeRules(); err != nil {
 		return err
+	}
+	// The ports are open to everyone in ufw or firewalld, so only redirected
+	// (banned) traffic may use them. Each insert goes to the top: the drop
+	// first, then the accept above it.
+	if _, err := fwExec("nft", "insert", "rule", "inet", nftTableName, nftChainName,
+		"tcp", "dport", fmt.Sprintf("{ %d, %d }", httpPort, httpsPort),
+		"drop", "comment", "\""+nftMazeComment+"\""); err != nil {
+		return fmt.Errorf("maze: failed to close the ports to direct connections: %w", err)
 	}
 	if _, err := fwExec("nft", "insert", "rule", "inet", nftTableName, nftChainName,
 		"ct", "status", "dnat", "tcp", "dport", fmt.Sprintf("{ %d, %d }", httpPort, httpsPort),
@@ -583,7 +591,7 @@ func nftMazeRedirectRules(httpPort, httpsPort int) [][]string {
 func (n *NftablesBackend) DisableMaze() error {
 	n.mazeActive = false
 	removeNftMazeObjects()
-	err := n.deleteMazeAccept()
+	err := n.deleteMazeRules()
 	teardownIptablesMaze()
 	return err
 }
@@ -611,7 +619,7 @@ func teardownIptablesMaze() {
 			old.removeMazeChain(bin)
 			log.Printf("Maze: removed leftover %s maze chain (%s)", iptMazeChain, bin)
 		}
-		if err := old.deleteMazeAccept(bin); err != nil {
+		if err := old.deleteMazeRules(bin); err != nil {
 			log.Printf("Maze: leftover iptables accept rule not removed (%s): %v", bin, err)
 		}
 	}
@@ -644,12 +652,12 @@ func teardownNftMaze() {
 		log.Printf("Maze: removing leftover nftables maze chain")
 	}
 	removeNftMazeObjects()
-	if err := (&NftablesBackend{}).deleteMazeAccept(); err != nil {
+	if err := (&NftablesBackend{}).deleteMazeRules(); err != nil {
 		log.Printf("Maze: leftover nftables accept rule not removed: %v", err)
 	}
 }
 
-func (n *NftablesBackend) deleteMazeAccept() error {
+func (n *NftablesBackend) deleteMazeRules() error {
 	out, err := fwExec("nft", "-a", "list", "chain", "inet", nftTableName, nftChainName)
 	if err != nil {
 		return nil
@@ -835,8 +843,15 @@ func (i *IptablesBackend) enableMazeFamily(bin string) error {
 		}
 	}
 
-	if err := i.deleteMazeAccept(bin); err != nil {
+	if err := i.deleteMazeRules(bin); err != nil {
 		return err
+	}
+	// The ports are open to everyone in ufw or firewalld, so only redirected
+	// (banned) traffic may use them: the drop goes in first, the accept above it.
+	if _, err := fwExec(bin, "-I", chainName, "1", "-p", "tcp",
+		"-m", "multiport", "--dports", fmt.Sprintf("%d,%d", i.mazeHTTP, i.mazeHTTPS),
+		"-m", "comment", "--comment", iptMazeComment, "-j", "DROP"); err != nil {
+		return fmt.Errorf("maze: failed to close the ports to direct connections (%s): %w", bin, err)
 	}
 	if _, err := fwExec(bin, "-I", chainName, "1", "-p", "tcp",
 		"-m", "conntrack", "--ctstate", "DNAT",
@@ -913,12 +928,12 @@ func (i *IptablesBackend) mazeOnUnban(bin string, ip net.IP) {
 	}
 }
 
-func (i *IptablesBackend) deleteMazeAccept(bin string) error {
+func (i *IptablesBackend) deleteMazeRules(bin string) error {
 	out, err := fwExec(bin, "-S", chainName)
 	if err != nil {
 		return nil
 	}
-	nums := matchingRuleNumbers(string(out), isMazeAccept)
+	nums := matchingRuleNumbers(string(out), isMazeRule)
 	if len(nums) > mazeMaxDeletions {
 		nums = nums[:mazeMaxDeletions]
 	}
@@ -930,10 +945,14 @@ func (i *IptablesBackend) deleteMazeAccept(bin string) error {
 	return nil
 }
 
-func isMazeAccept(fields []string) bool {
+func isMazeRule(fields []string) bool {
 	dnat, accept := false, false
 	for j := 0; j < len(fields)-1; j++ {
 		switch fields[j] {
+		case "--comment":
+			if strings.Trim(fields[j+1], `"`) == iptMazeComment {
+				return true
+			}
 		case "--ctstate":
 			dnat = fields[j+1] == "DNAT"
 		case "-j":
@@ -951,7 +970,7 @@ func (i *IptablesBackend) DisableMaze() error {
 	var firstErr error
 	for _, bin := range []string{i.iptablesCmd, i.ip6tablesCmd} {
 		i.removeMazeChain(bin)
-		if err := i.deleteMazeAccept(bin); err != nil && firstErr == nil {
+		if err := i.deleteMazeRules(bin); err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}
