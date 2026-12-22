@@ -21,11 +21,11 @@ func testSite(t *testing.T) *site {
 
 func TestListingDeterministicAndDeeper(t *testing.T) {
 	st := testSite(t)
-	a := st.renderListing("/backup/old/", 80)
-	if !bytes.Equal(a, st.renderListing("/backup/old", 80)) {
+	a := st.renderListing("/backup/old/", 80, Creds{})
+	if !bytes.Equal(a, st.renderListing("/backup/old", 80, Creds{})) {
 		t.Fatal("same directory rendered differently")
 	}
-	if bytes.Equal(a, st.renderListing("/backup/new/", 80)) {
+	if bytes.Equal(a, st.renderListing("/backup/new/", 80, Creds{})) {
 		t.Fatal("different directories rendered the same")
 	}
 	links := regexp.MustCompile(`href="([^"?]+)"`).FindAllSubmatch(a, -1)
@@ -140,7 +140,7 @@ func TestSiteFictionalAndPersisted(t *testing.T) {
 	}
 	a, _ := json.Marshal(st)
 	b, _ := json.Marshal(again)
-	if !bytes.Equal(a, b) || !bytes.Equal(st.renderListing("/x/", 80), again.renderListing("/x/", 80)) {
+	if !bytes.Equal(a, b) || !bytes.Equal(st.renderListing("/x/", 80, Creds{}), again.renderListing("/x/", 80, Creds{})) {
 		t.Fatal("site identity changed on reload")
 	}
 
@@ -158,7 +158,7 @@ func TestSiteVariesPerInstall(t *testing.T) {
 		st := testSite(t)
 		domains[st.Domain] = true
 		servers[st.Server] = true
-		pages[string(st.renderListing("/", 80))] = true
+		pages[string(st.renderListing("/", 80, Creds{}))] = true
 	}
 	if len(domains) < 35 || len(servers) < 3 || len(pages) < 35 {
 		t.Fatalf("installs look alike: %d domains, %d banners, %d root pages of 40", len(domains), len(servers), len(pages))
@@ -168,12 +168,53 @@ func TestSiteVariesPerInstall(t *testing.T) {
 func TestListingFooterUsesFictionalHost(t *testing.T) {
 	st := testSite(t)
 	st.Signature = true
-	page := st.renderListing("/", 443)
+	page := st.renderListing("/", 443, Creds{})
 	if !bytes.Contains(page, []byte(st.Server+" Server at "+st.Host+" Port 443")) {
 		t.Fatalf("footer:\n%s", page)
 	}
 	st.Signature = false
-	if bytes.Contains(st.renderListing("/", 443), []byte("<address>")) {
+	if bytes.Contains(st.renderListing("/", 443, Creds{}), []byte("<address>")) {
 		t.Fatal("signature shown with it switched off")
+	}
+}
+
+// A size that disagrees with the download gives the maze away to anyone who
+// compares the two.
+func TestListedSizesMatchServedFiles(t *testing.T) {
+	st := testSite(t)
+	b, err := OpenBait(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := b.derive("203.0.113.9")
+	row := regexp.MustCompile(`<a href="([^"?/]+)">[^<]+</a></td><td align="right">[^<]*</td><td align="right">([^<]*)</td>`)
+	files := 0
+	for _, dir := range []string{"/", "/a/", "/b/", "/c/", "/backup/old/", "/logs/", "/.git/", "/x/.aws/"} {
+		for _, m := range row.FindAllSubmatch(st.renderListing(dir, 80, c), -1) {
+			files++
+			p := dir + string(m[1])
+			if classify(p) == notBait && !isTextLeaf(p) {
+				t.Errorf("%s is listed as a file but served as a directory", p)
+				continue
+			}
+			_, body := st.renderFile(p, c)
+			if got, want := string(m[2]), humanSize(len(body)); got != want {
+				t.Errorf("%s listed as %q, served as %q", p, got, want)
+			}
+		}
+	}
+	if files < 10 {
+		t.Fatalf("only %d files checked", files)
+	}
+}
+
+func TestHumanSizeMatchesApache(t *testing.T) {
+	for n, want := range map[int]string{
+		23: " 23 ", 972: "972 ", 973: "1.0K", 1300: "1.3K", 10137: "9.9K", 10189: " 10K",
+		12595: " 12K", 1 << 20: "1.0M", 3 << 20: "3.0M", 50 << 20: " 50M",
+	} {
+		if got := humanSize(n); got != want {
+			t.Errorf("humanSize(%d) = %q, want %q", n, got, want)
+		}
 	}
 }

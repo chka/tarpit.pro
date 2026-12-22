@@ -184,6 +184,10 @@ func classify(p string) baitKind {
 	return notBait
 }
 
+func isAWSConfig(p string) bool {
+	return strings.HasSuffix(strings.ToLower(path.Clean("/"+p)), "/.aws/config")
+}
+
 // seeded keys every page off the install and its path alone, so a revisit or
 // a second crawler sees the same tree and nothing marks it as generated,
 // while another install shows a different one.
@@ -218,8 +222,9 @@ type entry struct {
 	size  int
 }
 
-// renderListing returns an Apache autoindex page for directory p.
-func (st *site) renderListing(p string, port int) []byte {
+// renderListing returns an Apache autoindex page for directory p. The sizes
+// are those of the files c's address would download.
+func (st *site) renderListing(p string, port int, c Creds) []byte {
 	r := st.seeded(p)
 	dir := path.Clean("/" + p)
 	if dir != "/" {
@@ -232,32 +237,42 @@ func (st *site) renderListing(p string, port int) []byte {
 
 	seen := map[string]bool{}
 	var entries []entry
-	add := func(name string, isDir bool, size int) {
+	add := func(name string, isDir bool) {
 		if seen[name] {
 			return
 		}
 		seen[name] = true
+		size := 0
+		if !isDir {
+			_, body := st.renderFile(dir+name, c)
+			size = len(body)
+		}
 		entries = append(entries, entry{name: name, dir: isDir, mtime: when(), size: size})
 	}
 	for i, n := 0, 3+r.IntN(5); i < n; i++ {
-		add(dirWords[r.IntN(len(dirWords))], true, 0)
+		add(dirWords[r.IntN(len(dirWords))], true)
 	}
 	if r.IntN(3) == 0 {
-		add(hiddenDirs[r.IntN(len(hiddenDirs))], true, 0)
+		add(hiddenDirs[r.IntN(len(hiddenDirs))], true)
 	}
 	for i, n := 0, 1+r.IntN(4); i < n; i++ {
-		add(fileNames[r.IntN(len(fileNames))], false, 300+r.IntN(4<<20))
+		name := fileNames[r.IntN(len(fileNames))]
+		// Sizes used to be drawn here. The draw stays so that upgrading an
+		// install does not reshuffle a tree crawlers have already seen.
+		r.IntN(4 << 20)
+		add(name, false)
 	}
 	if strings.HasSuffix(dir, "/.git/") {
 		entries = nil
-		add("HEAD", false, 23)
-		add("config", false, 280+r.IntN(80))
-		add("objects", true, 0)
-		add("refs", true, 0)
+		add("HEAD", false)
+		r.IntN(80)
+		add("config", false)
+		add("objects", true)
+		add("refs", true)
 	} else if strings.HasSuffix(dir, "/.aws/") {
 		entries = nil
-		add("credentials", false, 116)
-		add("config", false, 43)
+		add("credentials", false)
+		add("config", false)
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].name < entries[j].name })
 
@@ -294,22 +309,48 @@ func (st *site) renderListing(p string, port int) []byte {
 	return []byte(b.String())
 }
 
+// humanSize formats n as Apache's apr_strfsize does, padding included.
 func humanSize(n int) string {
-	switch {
-	case n < 1024:
-		return fmt.Sprintf("%d", n)
-	case n < 1<<20:
-		return fmt.Sprintf("%.1fK", float64(n)/1024)
-	default:
-		return fmt.Sprintf("%.1fM", float64(n)/(1<<20))
+	if n < 973 {
+		return fmt.Sprintf("%3d ", n)
 	}
+	for _, unit := range "KMGTPE" {
+		rem := n & 1023
+		n >>= 10
+		if n >= 973 {
+			continue
+		}
+		if n < 9 || n == 9 && rem < 973 {
+			tenths := (rem*5 + 256) / 512
+			if tenths >= 10 {
+				n, tenths = n+1, 0
+			}
+			return fmt.Sprintf("%d.%d%c", n, tenths, unit)
+		}
+		if rem >= 512 {
+			n++
+		}
+		return fmt.Sprintf("%3d%c", n, unit)
+	}
+	return "****"
 }
 
 var logPaths = []string{"/", "/index.php", "/login", "/api/v1/orders", "/admin/", "/wp-cron.php", "/cart", "/assets/app.js"}
 
+// renderFile returns the content type and body of a bait or text file.
+func (st *site) renderFile(p string, c Creds) (string, []byte) {
+	if kind := classify(p); kind != notBait {
+		return st.renderBait(kind, c)
+	}
+	return "text/plain", st.renderText(p)
+}
+
 // renderText fills a .txt or .log leaf with plausible filler. It carries no
 // bait: only the files a scanner hunts for should hold credentials.
 func (st *site) renderText(p string) []byte {
+	if isAWSConfig(p) {
+		return []byte("[default]\nregion = eu-west-1\noutput = json\n")
+	}
 	r := st.seeded(p)
 	var b strings.Builder
 	if strings.HasSuffix(strings.ToLower(p), ".log") {

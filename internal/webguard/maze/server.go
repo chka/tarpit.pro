@@ -264,11 +264,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var page []byte
 	switch {
 	case kind != notBait:
-		ctype, page = s.site.renderBait(kind, s.bait.For(ip))
+		ctype, page = s.site.renderFile(p, s.bait.For(ip))
 	case isTextLeaf(p):
-		ctype, page = "text/plain", s.site.renderText(p)
+		ctype, page = s.site.renderFile(p, Creds{})
 	default:
-		ctype, page = "text/html;charset=UTF-8", s.site.renderListing(p, port)
+		ctype, page = "text/html;charset=UTF-8", s.site.renderListing(p, port, s.bait.derive(canonIP(ip)))
 	}
 
 	s.record(r, ip, srcPort, port, body, kind != notBait)
@@ -642,6 +642,9 @@ func credentials(r *http.Request, body []byte) *honeypot.Credentials {
 }
 
 func isTextLeaf(p string) bool {
+	if isAWSConfig(p) {
+		return true
+	}
 	switch strings.ToLower(path.Ext(p)) {
 	case ".txt", ".log":
 		return true
