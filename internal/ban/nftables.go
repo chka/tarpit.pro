@@ -3,6 +3,7 @@ package ban
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"net"
 	"os/exec"
 	"strings"
@@ -15,8 +16,11 @@ import (
 const (
 	nftTableName = "tarpit-pro"
 	nftChainName = "input"
-	nftSetName   = "banned"
-	nftSet6Name  = "banned6"
+	// Ports Docker publishes are forwarded to the container and never pass
+	// the input hook.
+	nftForwardChain = "forward"
+	nftSetName      = "banned"
+	nftSet6Name     = "banned6"
 )
 
 // NftablesBackend implements banning via nftables on Linux. A ban is an
@@ -63,25 +67,35 @@ func (n *NftablesBackend) Init() error {
 		"{ type ipv4_addr; flags timeout; comment \"TarPit.pro banned IPs\"; }").Run()
 	_ = exec.Command("nft", "add", "set", "inet", nftTableName, nftSet6Name,
 		"{ type ipv6_addr; flags timeout; comment \"TarPit.pro banned IPv6\"; }").Run()
-	_ = exec.Command("nft", "add", "chain", "inet", nftTableName, nftChainName,
-		"{ type filter hook input priority -150; policy accept; }").Run()
+	if err := n.initChain(nftChainName); err != nil {
+		return err
+	}
+	if err := n.initChain(nftForwardChain); err != nil {
+		// The server itself is protected; its containers are not.
+		log.Printf("Bans do not cover ports published by Docker: %v", err)
+	}
+	n.initialized = true
+	return nil
+}
 
-	output, _ := exec.Command("nft", "list", "chain", "inet", nftTableName, nftChainName).Output()
+func (n *NftablesBackend) initChain(chain string) error {
+	_ = exec.Command("nft", "add", "chain", "inet", nftTableName, chain,
+		"{ type filter hook "+chain+" priority -150; policy accept; }").Run()
+
+	output, _ := exec.Command("nft", "list", "chain", "inet", nftTableName, chain).Output()
 	rules := string(output)
 	if !containsSetRef(rules, nftSetName) {
-		if err := exec.Command("nft", "add", "rule", "inet", nftTableName, nftChainName,
+		if err := exec.Command("nft", "add", "rule", "inet", nftTableName, chain,
 			"ip", "saddr", "@"+nftSetName, "drop", "comment", "\"TarPit.pro: drop banned IPs\"").Run(); err != nil {
 			return fmt.Errorf("failed to add drop rule: %w", err)
 		}
 	}
 	if !containsSetRef(rules, nftSet6Name) {
-		if err := exec.Command("nft", "add", "rule", "inet", nftTableName, nftChainName,
+		if err := exec.Command("nft", "add", "rule", "inet", nftTableName, chain,
 			"ip6", "saddr", "@"+nftSet6Name, "drop", "comment", "\"TarPit.pro: drop banned IPv6\"").Run(); err != nil {
 			return fmt.Errorf("failed to add IPv6 drop rule: %w", err)
 		}
 	}
-
-	n.initialized = true
 	return nil
 }
 

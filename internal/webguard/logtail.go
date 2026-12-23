@@ -16,6 +16,8 @@ var DefaultLogs = []string{
 	"/var/log/nginx/access.log",
 	"/var/log/apache2/access.log",
 	"/var/log/httpd/access_log",
+	coolifyProxyDir + "/access.log",
+	"/var/log/traefik/access.log",
 }
 
 const maxLineBytes = 64 << 10

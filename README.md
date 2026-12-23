@@ -28,7 +28,7 @@ A firewall drops that first packet and forgets it. This agent uses it.
 | Banner fallback | A believable banner and a tarpit delay on every other configured port |
 | Detection | Attack classification, captured credentials, commands and uploaded files, CVE signature lookup (`tarpit-pro cve`) |
 | Banning | nftables or iptables on Linux, Windows Firewall, pf on macOS, with whitelists and expiry |
-| Web tripwire | Reads nginx and Apache access logs and bans requests no visitor makes (`.env`, `.git`, exploits, webshells, scanners, trap links), family by family after a learning period; a slow bait maze for banned addresses that return on 80 and 443 |
+| Web tripwire | Reads nginx, Apache and Traefik (Coolify) access logs and bans requests no visitor makes (`.env`, `.git`, exploits, webshells, scanners, trap links), family by family after a learning period; a slow bait maze for banned addresses that return on 80 and 443 |
 | Local storage | Attack history in SQLite (pure Go, no C toolchain needed) |
 | Service install | systemd, launchd and the Windows Service Control Manager |
 | Cloud link | The optional, signed connection to the TarPit.pro platform for dashboards and fleet bans |

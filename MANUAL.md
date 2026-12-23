@@ -1000,8 +1000,10 @@ sudo tarpit-pro web disable                                  # off, and kept off
 ```
 
 Auto-detection looks at `/var/log/nginx/access.log`, `/var/log/apache2/access.log` and
-`/var/log/httpd/access_log`. A log must be in the nginx or Apache `combined` or `common`
-format with the client address first; a log written with host name lookups on is skipped,
+`/var/log/httpd/access_log`, and for Traefik at `/data/coolify/proxy/access.log` (Coolify)
+and `/var/log/traefik/access.log`. In Coolify the log exists once Traffic analytics is on for
+the server; the tripwire picks it up within minutes. A log must be in the nginx or Apache
+`combined` or `common` format with the client address first, or Traefik's JSON format; a log written with host name lookups on is skipped,
 because nothing can be banned for a name. Rotation by rename and by truncation is
 followed.
 

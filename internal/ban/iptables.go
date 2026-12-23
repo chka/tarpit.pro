@@ -73,6 +73,8 @@ func (i *IptablesBackend) cmdFor(ip net.IP) string {
 	return i.ip6tablesCmd
 }
 
+var forwardHooks = []string{"FORWARD", "DOCKER-USER"}
+
 // Init creates the TARPIT-PRO chain for one family and inserts the jump to
 // it at position 1 of INPUT, ahead of any ACCEPT rule (such as the usual
 // ESTABLISHED,RELATED rule) that would otherwise let a banned source through.
@@ -92,6 +94,16 @@ func (i *IptablesBackend) Init(bin string) error {
 	if err := exec.Command(bin, "-C", "INPUT", "-j", chainName).Run(); err != nil {
 		if err := exec.Command(bin, "-I", "INPUT", "1", "-j", chainName).Run(); err != nil {
 			return fmt.Errorf("failed to add chain to INPUT (%s): %w", bin, err)
+		}
+	}
+	// Ports Docker publishes are forwarded and never pass INPUT. Docker keeps
+	// DOCKER-USER ahead of its own rules, which it re-inserts over ours.
+	for _, hook := range forwardHooks {
+		if exec.Command(bin, "-n", "-L", hook).Run() != nil || exec.Command(bin, "-C", hook, "-j", chainName).Run() == nil {
+			continue
+		}
+		if err := exec.Command(bin, "-I", hook, "1", "-j", chainName).Run(); err != nil {
+			log.Printf("Bans do not cover ports published by Docker: %s %s: %v", bin, hook, err)
 		}
 	}
 
@@ -275,7 +287,9 @@ func parseHostSource(s string) net.IP {
 func (i *IptablesBackend) Cleanup() error {
 	for _, bin := range []string{i.iptablesCmd, i.ip6tablesCmd} {
 		i.removeMazeChain(bin)
-		exec.Command(bin, "-D", "INPUT", "-j", chainName).Run()
+		for _, hook := range append([]string{"INPUT"}, forwardHooks...) {
+			exec.Command(bin, "-D", hook, "-j", chainName).Run()
+		}
 		exec.Command(bin, "-F", chainName).Run()
 		exec.Command(bin, "-X", chainName).Run()
 	}

@@ -7,7 +7,8 @@ import (
 	"time"
 )
 
-// Entry is one access log line in nginx/apache "combined" or "common" format.
+// Entry is one access log line: nginx/apache "combined" or "common" format, or
+// Traefik JSON.
 type Entry struct {
 	RemoteIP  string
 	Time      time.Time
@@ -20,15 +21,23 @@ type Entry struct {
 	Referer   string
 	UserAgent string
 	Raw       string
+
+	// What a proxy in front said about the visitor; only realClient may
+	// decide whether to believe it.
+	forwarded string
+	cfClient  string
 }
 
 const logTimeLayout = "02/Jan/2006:15:04:05 -0700"
 
-// ParseLine parses a combined or common format line. Lines whose remote host
+// ParseLine parses a combined, common or Traefik JSON line. Lines whose remote host
 // is not an IP address (HostnameLookups on) are rejected: nothing can be
 // banned for them.
 func ParseLine(line string) (Entry, bool) {
 	line = strings.TrimRight(line, "\r\n")
+	if strings.HasPrefix(line, "{") {
+		return parseTraefikJSON(line)
+	}
 	e := Entry{Raw: line}
 
 	host, rest, ok := strings.Cut(line, " ")

@@ -182,7 +182,7 @@ func ProxyWarning(hits int64, addrs []ProxyAddr) string {
 		who = " (" + strings.Join(ips, ", ") + ")"
 	}
 	return fmt.Sprintf("%d suspicious request%s in the last %d days came through %s%s, so the real visitor is hidden and nothing from it is banned. "+
-		"Log the real client IP: nginx set_real_ip_from <its ranges> and %s; apache mod_remoteip.",
+		"Log the real client IP: nginx set_real_ip_from <its ranges> and %s; apache mod_remoteip; Traefik forwardedHeaders.trustedIPs.",
 		hits, plural(hits), int(ProxyWindow/(24*time.Hour)), via, who, header)
 }
 

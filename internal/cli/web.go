@@ -26,7 +26,7 @@ const (
 var webCmd = &cobra.Command{
 	Use:   "web",
 	Short: "Web tripwire: catch attackers probing your real website (Pro)",
-	Long: `The web tripwire follows your web server's access logs (nginx or apache) and
+	Long: `The web tripwire follows your web server's access logs (nginx, apache or traefik) and
 treats requests no real visitor makes as an attack. Detections come in families,
 each set separately:
 
@@ -174,7 +174,7 @@ var (
 )
 
 func init() {
-	webEnableCmd.Flags().StringArrayVar(&webLogs, "log", nil, "access log to follow (repeatable; default: auto-detect nginx/apache)")
+	webEnableCmd.Flags().StringArrayVar(&webLogs, "log", nil, "access log to follow (repeatable; default: auto-detect nginx, apache and traefik, Coolify included)")
 	webEnableCmd.Flags().IntVar(&webLearnDays, "learn-days", 0, "days of learning before status reminds you to review arming")
 	webEnableCmd.Flags().BoolVar(&webMaze, "maze", false, "send banned addresses that return on 80/443 into the maze (Linux)")
 	webArmCmd.Flags().BoolVar(&webArmForce, "force", false, fmt.Sprintf("arm below the confidence the level needs (local %d%%, everywhere %d%%)", armFloor, readyPercent))

@@ -23,6 +23,8 @@ import (
 type webStatus struct {
 	Available             bool                    `json:"available"`
 	Sources               []webSource             `json:"sources"`
+	WebServer             string                  `json:"web_server"` // what answers on 80/443 without a log we can read, "" for nothing
+	Coolify               bool                    `json:"coolify"`
 	Enabled               bool                    `json:"enabled"`
 	DisabledByOperator    bool                    `json:"disabled_by_operator"`
 	ConfigRev             int64                   `json:"config_rev"`
@@ -95,8 +97,11 @@ func (a *Agent) webSources() []webSource {
 	out := []webSource{}
 	for _, p := range webguard.FindLogs() {
 		typ := "apache"
-		if strings.Contains(p, "nginx") {
+		switch {
+		case strings.Contains(p, "nginx"):
 			typ = "nginx"
+		case strings.Contains(p, "traefik"), strings.Contains(p, "coolify"):
+			typ = "traefik"
 		}
 		out = append(out, webSource{Type: typ, Path: p, Label: typ + " access log"})
 	}
@@ -125,6 +130,9 @@ func (a *Agent) buildWebStatusLocked() webStatus {
 		LastError:             joinProblems(a.web.lastError, a.denyProblem()),
 	}
 	ws.Available = len(ws.Sources) > 0
+	if !ws.Available {
+		ws.WebServer, ws.Coolify = webguard.DetectServer(), webguard.CoolifyServer()
+	}
 	if !w.ConfigChangedAt.IsZero() {
 		t := w.ConfigChangedAt
 		ws.ConfigChangedAt = &t
@@ -238,6 +246,7 @@ func (a *Agent) webStatusLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+			a.pickUpNewLog()
 		case <-a.web.kick:
 		}
 		if wait := webStatusMinGap - time.Since(last); wait > 0 {
@@ -251,6 +260,18 @@ func (a *Agent) webStatusLoop(ctx context.Context) {
 		a.syncMazeExempt()
 		a.sendWebStatus()
 	}
+}
+
+// pickUpNewLog starts the tripwire when a web server log appears after the
+// agent did, such as access logging switched on in Coolify.
+func (a *Agent) pickUpNewLog() {
+	a.web.mu.Lock()
+	w := a.web.applied
+	a.web.mu.Unlock()
+	if w.Enabled || w.DisabledByOperator || !a.webAllowed() || len(webguard.FindLogs()) == 0 {
+		return
+	}
+	a.ReloadWeb()
 }
 
 func (a *Agent) sendWebStatus() {

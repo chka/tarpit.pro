@@ -51,6 +51,8 @@ func cdnRanges() []cdnRange {
 type proxySet struct {
 	nets  []proxyNet
 	hosts map[string]string // single addresses, most of Bunny's list -> provider
+	// declared are the operator's own proxies, whose X-Forwarded-For is true.
+	declared []*net.IPNet
 }
 
 // proxyNet's provider names the CDN; "" is an operator-declared proxy.
@@ -85,6 +87,9 @@ func newProxySet(trusted []string) (*proxySet, error) {
 		if err != nil {
 			return nil, fmt.Errorf("trusted proxy %q: %w", c, err)
 		}
+		if r.provider == "" {
+			ps.declared = append(ps.declared, n)
+		}
 		if ones, bits := n.Mask.Size(); ones == bits {
 			// The operator's word wins over a CDN list for the same address.
 			if _, seen := ps.hosts[n.IP.String()]; !seen || r.provider == "" {
@@ -95,6 +100,16 @@ func newProxySet(trusted []string) (*proxySet, error) {
 		ps.nets = append(ps.nets, proxyNet{n, r.provider})
 	}
 	return ps, nil
+}
+
+func (ps *proxySet) isDeclared(ipStr string) bool {
+	ip := net.ParseIP(ipStr)
+	for _, n := range ps.declared {
+		if ip != nil && n.Contains(ip) {
+			return true
+		}
+	}
+	return false
 }
 
 func (ps *proxySet) contains(ipStr string) bool {

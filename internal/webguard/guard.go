@@ -340,7 +340,7 @@ func (g *Guard) handleLine(line string) {
 	if !ok {
 		return
 	}
-	g.process(e)
+	g.process(g.proxy.realClient(e))
 }
 
 func (g *Guard) reprocess(ip string) {
@@ -411,7 +411,7 @@ func (g *Guard) process(e Entry) {
 			if !g.proxyWarned {
 				g.proxyWarned = true
 				log.Printf("webguard: %s in %s is a CDN or proxy address, so the real client is hidden and nothing from it is banned. "+
-					"Log the real visitor IP (nginx: set_real_ip_from + real_ip_header; apache: mod_remoteip) or list the proxy in web.trusted_proxies.",
+					"Log the real visitor IP (nginx: set_real_ip_from + real_ip_header; apache: mod_remoteip; Traefik: forwardedHeaders.trustedIPs, JSON log keeping X-Forwarded-For) or list the proxy in web.trusted_proxies.",
 					e.RemoteIP, strings.Join(g.logs, ", "))
 			}
 		}
