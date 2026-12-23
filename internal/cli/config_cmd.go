@@ -163,6 +163,9 @@ func runConfigSet(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			return fmt.Errorf("invalid duration: %s", value)
 		}
+		if d <= 0 {
+			return fmt.Errorf("ban.duration must be longer than zero, e.g. 24h")
+		}
 		cfg.Ban.Duration = d
 
 	case "logging.level":

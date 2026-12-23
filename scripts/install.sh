@@ -443,6 +443,10 @@ tarpit:
   delay: 3s
   max_response_bytes: 1024
 
+# How long an attacker stays banned
+ban:
+  duration: 24h
+
 # Cloud sync (configured automatically with --init)
 cloud:
   enabled: false

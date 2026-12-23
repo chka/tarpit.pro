@@ -67,6 +67,7 @@ type Agent struct {
 	startTime        time.Time
 	lastActivityTime time.Time // Last attack/ban activity - heartbeats skip if recent
 	lastFleetBanSync time.Time // Cursor for incremental fleet ban sync
+	unsettledBans    []string  // Bans whose real expiry the first full fleet sync decides
 	totalBans        int64
 	version          string
 
@@ -295,6 +296,10 @@ func New(cfg Config) (*Agent, error) {
 		if restored := a.banManager.RestoreBans(); restored > 0 {
 			log.Printf("Restored %d bans from cache", restored)
 		}
+	}
+
+	if !a.noLocalBans() {
+		a.unsettledBans = a.banManager.ExpireUnexpiring()
 	}
 
 	// Lift bans made before an address was whitelisted. Background because on
@@ -720,8 +725,8 @@ func (a *Agent) handleAttack(attack *honeypot.Attack) {
 				log.Printf("Collector flood: banned %s for %s (%s)", attack.SourceIP, floodBanFor, why)
 			}
 		}
-		if a.banReports.due(attack.SourceIP, time.Now(), reportEvery(a.cfg.Ban.Duration)) {
-			a.syncManager.ReportBan(attack.SourceIP, banReason, a.cfg.Ban.Duration.String(), attack.TargetPort, attack.Service)
+		if a.banReports.due(attack.SourceIP, time.Now(), reportEvery(a.banManager.Duration())) {
+			a.syncManager.ReportBan(attack.SourceIP, banReason, a.banManager.Duration().String(), attack.TargetPort, attack.Service)
 		}
 		return
 	}
@@ -729,7 +734,7 @@ func (a *Agent) handleAttack(attack *honeypot.Attack) {
 	// Observe servers leave their own firewall alone but still report, so
 	// fleet propagation bans the attacker on the customer's other servers.
 	if a.cfg.Observe {
-		a.syncManager.ReportBan(attack.SourceIP, banReason, a.cfg.Ban.Duration.String(), attack.TargetPort, attack.Service)
+		a.syncManager.ReportBan(attack.SourceIP, banReason, a.banManager.Duration().String(), attack.TargetPort, attack.Service)
 		return
 	}
 
@@ -743,7 +748,7 @@ func (a *Agent) handleAttack(attack *honeypot.Attack) {
 		atomic.AddInt64(&a.totalBans, 1)
 
 		// Report ban to platform for fleet propagation (all tiers)
-		a.syncManager.ReportBan(attack.SourceIP, banReason, a.cfg.Ban.Duration.String(), attack.TargetPort, attack.Service)
+		a.syncManager.ReportBan(attack.SourceIP, banReason, a.banManager.Duration().String(), attack.TargetPort, attack.Service)
 	}
 }
 
@@ -909,9 +914,10 @@ func (a *Agent) onFleetBan(ban cloud.FleetBanMessage) {
 
 	switch action {
 	case "ban":
-		duration := a.cfg.Ban.Duration
+		duration := a.banManager.Duration()
 		if ban.Duration != "" {
-			if d, err := time.ParseDuration(ban.Duration); err == nil {
+			// Agents without a configured duration used to report "0s".
+			if d, err := time.ParseDuration(ban.Duration); err == nil && d > 0 {
 				duration = d
 			}
 		}
@@ -947,6 +953,16 @@ func (a *Agent) onConfigUpdate(cfg map[string]interface{}) {
 
 	if web, ok := cfg["web"]; ok {
 		a.onWebConfigUpdate(web)
+	}
+
+	if d, ok := remoteBanDuration(cfg); ok && d != a.banManager.Duration() {
+		log.Printf("Ban duration updated: %v", d)
+		a.cfg.Ban.Duration = d
+		a.banManager.SetDuration(d)
+		a.setWebBanDuration(d)
+		if err := config.Save(a.cfg); err != nil {
+			log.Printf("Failed to save config with new ban duration: %v", err)
+		}
 	}
 
 	// Handle tarpit delay update (seconds as float64 from JSON)
@@ -988,6 +1004,16 @@ func (a *Agent) onConfigUpdate(cfg map[string]interface{}) {
 	}
 }
 
+// remoteBanDuration reads ban_duration_seconds from a config_update, ignoring
+// anything that is not a whole number of seconds up to a permanent ban.
+func remoteBanDuration(cfg map[string]interface{}) (time.Duration, bool) {
+	v, ok := cfg["ban_duration_seconds"].(float64)
+	if !ok || v <= 0 || v != math.Trunc(v) || v > ban.DurationPermanent.Seconds() {
+		return 0, false
+	}
+	return time.Duration(v) * time.Second, true
+}
+
 // remoteCaptureMaxBytes reads capture_max_bytes from a config_update. Anything
 // that is not a positive whole number is ignored rather than reset to the
 // default, so a malformed push cannot silently change capture.
@@ -1017,9 +1043,13 @@ func (a *Agent) onFleetSync(sync cloud.FleetSyncMessage) {
 		}
 
 		// Determine duration
-		duration := a.cfg.Ban.Duration
+		duration := a.banManager.Duration()
 		if b.Permanent {
 			duration = ban.DurationPermanent
+		} else if !b.ExpiresAt.IsZero() {
+			if duration = time.Until(b.ExpiresAt); duration <= 0 {
+				continue
+			}
 		}
 
 		// Use b.Reason directly - it's already formatted from the database
@@ -1303,6 +1333,9 @@ func (a *Agent) fetchAndApplyFleetBans(ctx context.Context, since *time.Time) {
 	if a.noLocalBans() {
 		return
 	}
+	if since != nil && since.IsZero() {
+		since = nil // nothing synced yet, so this is still the full sync
+	}
 	bans, err := a.cloudClient.GetFleetBans(ctx, since)
 	if err != nil {
 		log.Printf("Failed to fetch fleet bans: %v", err)
@@ -1311,6 +1344,10 @@ func (a *Agent) fetchAndApplyFleetBans(ctx context.Context, since *time.Time) {
 
 	if len(bans) == 0 {
 		return
+	}
+
+	if since == nil {
+		a.settleBans(bans)
 	}
 
 	applied := 0
@@ -1327,7 +1364,7 @@ func (a *Agent) fetchAndApplyFleetBans(ctx context.Context, since *time.Time) {
 		}
 
 		// Determine duration
-		duration := a.cfg.Ban.Duration
+		duration := a.banManager.Duration()
 		if b.Permanent {
 			duration = ban.DurationPermanent
 		} else if !b.ExpiresAt.IsZero() {
@@ -1362,6 +1399,29 @@ func (a *Agent) fetchAndApplyFleetBans(ctx context.Context, since *time.Time) {
 	if applied > 0 {
 		log.Printf("Applied %d fleet bans (incremental=%v)", applied, since != nil)
 	}
+}
+
+// settleBans gives the bans older agents left without an expiry the one the
+// fleet database holds, and lifts those that already ran out there.
+func (a *Agent) settleBans(bans []cloud.FleetBan) {
+	a.mu.Lock()
+	unsettled := a.unsettledBans
+	a.unsettledBans = nil
+	a.mu.Unlock()
+	if len(unsettled) == 0 {
+		return
+	}
+	remaining := make(map[string]time.Duration, len(bans))
+	for _, b := range bans {
+		switch {
+		case b.Permanent:
+			remaining[b.IP] = ban.DurationPermanent
+		case !b.ExpiresAt.IsZero():
+			remaining[b.IP] = time.Until(b.ExpiresAt)
+		}
+	}
+	kept, lifted := a.banManager.SettleUnexpiring(unsettled, remaining)
+	log.Printf("Bans without an expiry: %d now follow the fleet's, %d had run out and were lifted", kept, lifted)
 }
 
 // fleetBanSyncLoop periodically syncs fleet bans to catch any missed during WebSocket disconnects.
@@ -1630,8 +1690,7 @@ func (a *Agent) getFirewallStatus(requestID string) map[string]interface{} {
 	}
 	status["rules"] = rulesArray
 
-	// Add empty chains array (optional but good to include)
-	status["chains"] = []map[string]interface{}{}
+	status["chains"] = a.banManager.Chains()
 
 	// Add active ports
 	status["active_ports"] = a.honeypot.ActivePortList()

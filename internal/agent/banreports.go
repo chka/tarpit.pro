@@ -15,7 +15,7 @@ type banReports struct {
 func newBanReports() *banReports { return &banReports{last: map[string]time.Time{}} }
 
 // reportEvery is how long one report covers: the fleet ban it causes lasts
-// the agent's ban duration, a permanent one (0) is renewed daily.
+// the agent's ban duration, one longer than a day is renewed daily.
 func reportEvery(banFor time.Duration) time.Duration {
 	if banFor <= 0 || banFor > 24*time.Hour {
 		return 24 * time.Hour

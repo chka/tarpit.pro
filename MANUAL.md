@@ -1625,7 +1625,8 @@ Yes, observe mode ([7.8](#78-observe-mode)). It is also exempt from the whitelis
 requirement.
 
 **How long are bans?**
-24 hours by default (`ban.duration`). They survive restarts and reboots and expire on time.
+24 hours by default (`ban.duration`); leaving it out or setting 0 also means 24 hours. On a
+linked server the duration set in the dashboard (Settings, Configuration) wins. They survive restarts and reboots and expire on time.
 
 **How far back does local history go?**
 On a standalone server 90 days and at most 100,000 attacks. Export to keep more.

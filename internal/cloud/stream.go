@@ -547,9 +547,10 @@ type FleetBanMessage struct {
 
 // FleetSyncBan represents a ban in fleet sync
 type FleetSyncBan struct {
-	IP        string `json:"ip"`
-	Reason    string `json:"reason"`
-	Permanent bool   `json:"permanent"`
+	IP        string    `json:"ip"`
+	Reason    string    `json:"reason"`
+	Permanent bool      `json:"permanent"`
+	ExpiresAt time.Time `json:"expires_at,omitempty"`
 }
 
 // FleetSyncMessage for syncing fleet settings when server joins fleet

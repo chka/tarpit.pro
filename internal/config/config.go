@@ -347,6 +347,9 @@ type CaptureConfig struct {
 	Limit int64 `yaml:"limit,omitempty"`
 }
 
+// DefaultBanDuration is how long a ban lasts when no duration is configured.
+const DefaultBanDuration = 24 * time.Hour
+
 // BanConfig holds ban settings
 type BanConfig struct {
 	Duration time.Duration `yaml:"duration"` // Default ban duration
@@ -398,7 +401,7 @@ func Default() *Config {
 			BudgetBytes: 64 << 20,
 		},
 		Ban: BanConfig{
-			Duration: 24 * time.Hour,
+			Duration: DefaultBanDuration,
 		},
 		Logging: LoggingConfig{
 			Level: "info",
@@ -427,9 +430,18 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("failed to read config: %w", err)
 	}
 
+	return parse(data)
+}
+
+func parse(data []byte) (*Config, error) {
 	var cfg Config
 	if err := yaml.Unmarshal(data, &cfg); err != nil {
 		return nil, fmt.Errorf("failed to parse config: %w", err)
+	}
+	// The installer's config has no ban section; a zero duration would be a
+	// firewall entry that never expires and a cache entry that already has.
+	if cfg.Ban.Duration <= 0 {
+		cfg.Ban.Duration = DefaultBanDuration
 	}
 
 	return &cfg, nil

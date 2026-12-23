@@ -658,7 +658,7 @@ func (a *Agent) banNow(b webBanNow, w config.WebConfig) string {
 		atomic.AddInt64(&a.totalBans, 1)
 	}
 	if a.syncManager != nil {
-		a.syncManager.ReportBan(ip, reason, a.cfg.Ban.Duration.String(), port, "web")
+		a.syncManager.ReportBan(ip, reason, a.banManager.Duration().String(), port, "web")
 	}
 	log.Printf("Web tripwire: banned %s on the operator's verdict (%s)", ip, b.Reason)
 	return ""

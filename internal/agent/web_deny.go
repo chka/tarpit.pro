@@ -254,7 +254,7 @@ func (a *Agent) denyBan(attack *honeypot.Attack) {
 		// Observe and collector servers ban nothing here, so there is
 		// nothing for the rule to track or lift; the fleet still bans.
 		if g := a.web.liveGuard.Load(); g != nil && !g.ProxyLike(ip) {
-			a.syncManager.ReportBan(ip, denyReason(id), a.cfg.Ban.Duration.String(), attack.TargetPort, attack.Service)
+			a.syncManager.ReportBan(ip, denyReason(id), a.banManager.Duration().String(), attack.TargetPort, attack.Service)
 		}
 		return
 	}
@@ -276,5 +276,5 @@ func (a *Agent) denyBan(attack *honeypot.Attack) {
 		return
 	}
 	atomic.AddInt64(&a.totalBans, 1)
-	a.syncManager.ReportBan(ip, denyReason(id), a.cfg.Ban.Duration.String(), attack.TargetPort, attack.Service)
+	a.syncManager.ReportBan(ip, denyReason(id), a.banManager.Duration().String(), attack.TargetPort, attack.Service)
 }

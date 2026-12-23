@@ -16,6 +16,7 @@ import (
 // address that is later reassigned to an innocent party is not blocked
 // forever.
 const (
+	DurationDefault    = 24 * time.Hour       // when no duration is configured
 	DurationThreatFeed = 7 * 24 * time.Hour   // 7 days for threat feed bans
 	DurationPermanent  = 365 * 24 * time.Hour // 1 year for permanent/AI bans
 )
@@ -73,6 +74,15 @@ type Backend interface {
 	ListBanned() ([]string, error)
 }
 
+// orDefault keeps an unset duration from reaching a backend, where zero means
+// a ban that never expires.
+func orDefault(d time.Duration) time.Duration {
+	if d <= 0 {
+		return DurationDefault
+	}
+	return d
+}
+
 // NewManager creates a new ban manager with default backend for the OS
 func NewManager(duration time.Duration) *Manager {
 	return NewManagerWithBackend(duration, "")
@@ -104,7 +114,7 @@ func NewManagerWithBackend(duration time.Duration, backend string) *Manager {
 func NewManagerWithDataDir(duration time.Duration, backend string, dataDir string) *Manager {
 	m := &Manager{
 		cache:        NewCacheWithPath(dataDir),
-		duration:     duration,
+		duration:     orDefault(duration),
 		protectedIPs: nil, // Set via SetProtectedIPs
 	}
 
@@ -199,6 +209,10 @@ func sanitizeReason(s string) string {
 	return s
 }
 
+// serverRuleReason marks a ban found in the firewall that the cache did not
+// know.
+const serverRuleReason = "Server rule"
+
 // loadExistingBans adopts rules already present in the firewall into the
 // cache, so they are listed, counted and expired like the agent's own. This
 // covers a lost or deleted bans.json and rules added by hand to the agent's
@@ -230,7 +244,7 @@ func (m *Manager) loadExistingBans(expired []string) {
 		if m.cache.IsBanned(ip) {
 			continue
 		}
-		m.cache.AddWithReason(ip, m.duration, "Server rule")
+		m.cache.AddWithReason(ip, m.Duration(), serverRuleReason)
 	}
 }
 
@@ -248,6 +262,15 @@ func (m *Manager) RestoreBans() int {
 	floodOnly := m.BansDisabled()
 	entries := m.cache.List()
 	restored := 0
+	// Listed once: asking the backend per address re-reads the whole set.
+	present := map[string]bool{}
+	if ips, err := m.backend.ListBanned(); err == nil {
+		for _, ip := range ips {
+			if n, err := NormalizeBanIP(ip); err == nil {
+				present[n] = true
+			}
+		}
+	}
 
 	for _, entry := range entries {
 		if _, err := NormalizeBanIP(entry.IP); err != nil {
@@ -279,7 +302,7 @@ func (m *Manager) RestoreBans() int {
 		// The rule may have survived (no reboot, or a backend whose state
 		// persists); adding it again would duplicate it on iptables and
 		// Windows.
-		if banned, _ := m.backend.IsBanned(entry.IP); banned {
+		if present[entry.IP] {
 			continue
 		}
 
@@ -464,6 +487,7 @@ func (m *Manager) ban(ip string, duration time.Duration, reason string, flood bo
 		return nil
 	}
 	reason = sanitizeReason(reason)
+	duration = orDefault(duration)
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -623,7 +647,17 @@ func (m *Manager) BannedCount() int64 {
 func (m *Manager) SetDuration(d time.Duration) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.duration = d
+	m.duration = orDefault(d)
+}
+
+// Duration is how long a ban lasts when the caller names no duration.
+func (m *Manager) Duration() time.Duration {
+	if m == nil {
+		return DurationDefault
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return orDefault(m.duration)
 }
 
 // BackendName returns a short name for the active backend, for status

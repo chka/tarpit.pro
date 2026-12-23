@@ -295,7 +295,7 @@ func (a *Agent) launchWebLocked(w config.WebConfig) bool {
 		Exceptions:     w.Exceptions,
 		DenyRules:      w.DenyRules,
 		Unban:          a.liftDenyBans,
-		BanDuration:    a.cfg.Ban.Duration,
+		BanDuration:    a.banManager.Duration(),
 		TrustedProxies: w.TrustedProxies,
 		TrapPaths:      w.TrapPaths,
 		DataDir:        dataDir,
@@ -473,4 +473,13 @@ func (a *Agent) linkBait(attack *honeypot.Attack) {
 	attack.BaitFrom = from
 	a.web.baitReused.Add(1)
 	log.Printf("Bait from %s reused by %s (port %d, %s)", from, attack.SourceIP, attack.TargetPort, attack.Service)
+}
+
+// setWebBanDuration tells a running tripwire that bans now last d.
+func (a *Agent) setWebBanDuration(d time.Duration) {
+	a.web.mu.Lock()
+	defer a.web.mu.Unlock()
+	if a.web.guard != nil {
+		a.web.guard.SetBanDuration(d)
+	}
 }

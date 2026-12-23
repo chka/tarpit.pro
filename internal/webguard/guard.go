@@ -29,7 +29,7 @@ type Config struct {
 	// Unban lifts addresses a deny rule banned, when the rule is removed or
 	// its watchdog pauses it. Called without the guard's lock held.
 	Unban func(Unbans)
-	// BanDuration is how long the agent's bans last (0: permanent), so the
+	// BanDuration is how long the agent's bans last (0: not known), so the
 	// deny rules forget bans that ran out by themselves.
 	BanDuration    time.Duration
 	TrustedProxies []string
@@ -211,6 +211,13 @@ func (g *Guard) Run(ctx context.Context) {
 			g.sync()
 		}
 	}
+}
+
+// SetBanDuration follows a change of how long the agent's bans last.
+func (g *Guard) SetBanDuration(d time.Duration) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.cfg.BanDuration = d
 }
 
 // Status reports the guard's live state.
